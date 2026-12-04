@@ -1,0 +1,45 @@
+using Aspire.Hosting.ApplicationModel;
+using Aspire.Hosting.Pipelines;
+
+namespace Berthy.Aspire.Hosting;
+
+/// <summary>
+/// A Berthy project: the compute environment that publishes an Aspire app model as a Berthy manifest.
+/// </summary>
+/// <remarks>
+/// One Aspire compute environment maps to one Berthy project, which is one manifest (<c>berthy.yml</c>).
+/// Berthy's environments (prod, dev, ...) are overlays of that manifest, written by hand next to it.
+/// The resource name is the Berthy project name.
+/// </remarks>
+public sealed class BerthyProjectResource : Resource, IComputeEnvironmentResource
+{
+    /// <param name="name">The Berthy project name: lowercase letters, digits, '-' and '_'.</param>
+    public BerthyProjectResource(string name) : base(name)
+    {
+        Annotations.Add(new PipelineStepAnnotation(_ =>
+        {
+            var publish = new PipelineStep
+            {
+                Name = $"publish-{Name}",
+                Description = $"Writes the Berthy manifest of project {Name}.",
+                Action = ctx => new BerthyPublisher(this, ctx).PublishAsync(),
+            };
+            publish.DependsOn(WellKnownPipelineSteps.ProcessParameters);
+            publish.RequiredBy(WellKnownPipelineSteps.Publish);
+            return publish;
+        }));
+    }
+
+    /// <summary>Registry credentials written to the manifest's <c>registries</c>, by registry host.</summary>
+    internal SortedDictionary<string, BerthyRegistry> RegistryCredentials { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Callbacks that change the generated manifest before it is written.</summary>
+    internal List<Action<BerthyManifest>> ManifestCallbacks { get; } = [];
+
+    /// <inheritdoc/>
+    public ReferenceExpression GetHostAddressExpression(EndpointReference endpointReference)
+    {
+        var host = BerthyNaming.HostName(endpointReference.Resource);
+        return ReferenceExpression.Create($"{host}");
+    }
+}
