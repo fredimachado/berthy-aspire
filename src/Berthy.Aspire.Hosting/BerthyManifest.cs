@@ -7,7 +7,7 @@ namespace Berthy.Aspire.Hosting;
 /// <summary>The generated base manifest, <c>berthy.yml</c>.</summary>
 public sealed class BerthyManifest
 {
-    /// <summary>The manifest's <c>project</c> name, which prefixes the Docker names Berthy creates.</summary>
+    /// <summary>The manifest's <c>project</c> name, which prefixes service and Compose project names.</summary>
     public required string Project { get; set; }
 
     /// <summary>The oldest Berthy release the manifest needs, such as <c>1.0.0</c>.</summary>
@@ -39,7 +39,7 @@ public sealed class BerthySecret
     /// <summary><c>hex</c>, <c>base64</c> or <c>alnum</c>.</summary>
     public required string Format { get; set; }
 
-    /// <summary>The number of random bytes Berthy generates before applying the format.</summary>
+    /// <summary>The number of random bytes for <c>hex</c> and <c>base64</c> or characters for <c>alnum</c>. Writes <c>generate.bytes</c>.</summary>
     public int Bytes { get; set; } = 32;
 }
 
