@@ -48,6 +48,25 @@ public static class BerthyBuilderExtensions
         return builder;
     }
 
+    /// <summary>Lets <c>aspire deploy</c> run <c>berthy deploy</c> for this project in the given Berthy environment.</summary>
+    /// <param name="builder">The Berthy project.</param>
+    /// <param name="environment">The Berthy environment, such as <c>dev</c> or <c>prod</c>.</param>
+    /// <param name="berthyPath">The berthy CLI to run: a file name on PATH or a full path.</param>
+    public static IResourceBuilder<BerthyProjectResource> WithDeployment(
+        this IResourceBuilder<BerthyProjectResource> builder, string environment, string berthyPath = "berthy")
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        if (!BerthyNaming.IsEnvironmentName(environment))
+        {
+            throw new ArgumentException(
+                $"'{environment}' is not a Berthy environment name: lowercase letters, digits and '-', starting with a letter or digit, up to 63 characters.");
+        }
+        ArgumentException.ThrowIfNullOrEmpty(berthyPath);
+
+        builder.Resource.Deployment = new BerthyDeployTarget(environment, berthyPath);
+        return builder;
+    }
+
     /// <summary>Changes the generated manifest before it is written.</summary>
     public static IResourceBuilder<BerthyProjectResource> ConfigureManifest(
         this IResourceBuilder<BerthyProjectResource> builder,

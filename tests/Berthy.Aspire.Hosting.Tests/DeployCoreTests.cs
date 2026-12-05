@@ -160,4 +160,35 @@ public class DeployCoreTests
         Assert.Equal("Berthy pulls the image of api from a registry, and the app model names none: add one with AddContainerRegistry.",
             failure.Message);
     }
+
+    [Theory]
+    [InlineData("Dev")]
+    [InlineData("-dev")]
+    [InlineData("dev_1")]
+    [InlineData("")]
+    [InlineData("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")]
+    public void WithDeployment_refuses_a_name_Berthy_refuses(string environment)
+    {
+        using var model = TestAppModel.Create();
+        var project = model.Builder.AddBerthyProject("shop");
+
+        var failure = Assert.Throws<ArgumentException>(() => project.WithDeployment(environment));
+
+        Assert.Equal(
+            $"'{environment}' is not a Berthy environment name: lowercase letters, digits and '-', starting with a letter or digit, up to 63 characters.",
+            failure.Message);
+    }
+
+    [Theory]
+    [InlineData("dev")]
+    [InlineData("prod-eu")]
+    [InlineData("1")]
+    public void WithDeployment_accepts_berthy_names(string environment)
+    {
+        using var model = TestAppModel.Create();
+        var project = model.Builder.AddBerthyProject("shop");
+
+        Assert.Same(project, project.WithDeployment(environment));
+        Assert.Equal(new BerthyDeployTarget(environment, "berthy"), project.Resource.Deployment);
+    }
 }

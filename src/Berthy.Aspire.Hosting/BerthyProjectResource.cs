@@ -41,6 +41,8 @@ public sealed class BerthyProjectResource : Resource, IComputeEnvironmentResourc
     // (one writer); read by the deploy step, which depends on publish, so it runs after the write.
     internal BerthyManifest? PublishedManifest { get; set; }
 
+    internal BerthyDeployTarget? Deployment { get; set; }
+
     /// <summary>Returns the host name Berthy gives the endpoint's resource on the environment network.</summary>
     /// <param name="endpointReference">The endpoint whose resource supplies the host name.</param>
     public ReferenceExpression GetHostAddressExpression(EndpointReference endpointReference)
