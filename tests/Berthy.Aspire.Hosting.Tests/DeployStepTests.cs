@@ -5,6 +5,7 @@ using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Pipelines;
 using Aspire.Hosting.Publishing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Berthy.Aspire.Hosting.Tests;
 
@@ -194,6 +195,21 @@ public sealed class DeployStepTests : IDisposable
         var failure = await Assert.ThrowsAsync<DistributedApplicationException>(() => RunWithWatchdogAsync(shop.Model));
 
         Assert.Equal($"Could not start {missing}: install the Berthy CLI, or pass its path to WithDeployment.", failure.Message);
+    }
+
+    [Fact]
+    public async Task Berthy_stdout_reaches_the_step_log_as_information_and_stderr_as_warning()
+    {
+        var shop = Shop();
+        var stepLog = RecordingActivityReporter.Install(shop.Model.Builder.Services);
+
+        await RunWithWatchdogAsync(shop.Model);
+
+        var markers = stepLog.Where(entry => entry.Step == "berthy-deploy-shop" && entry.Message.StartsWith("fake berthy:", StringComparison.Ordinal))
+            .Select(entry => (entry.Level, entry.Message))
+            .Order()
+            .ToArray();
+        Assert.Equal([(LogLevel.Information, "fake berthy: deploy recorded"), (LogLevel.Warning, "fake berthy: stderr marker")], markers);
     }
 
     // ---- Publish ------------------------------------------------------------------------------------------------
