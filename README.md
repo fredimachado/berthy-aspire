@@ -228,11 +228,12 @@ canonical hashes so CRLF checkouts do not show false drift. Every generated file
 
 - Deploying a subset of apps, or a dry run, through `aspire deploy`: use the berthy CLI.
 - Runtimes other than Docker and Podman for reading the digest: Aspire 17's push API returns no digest.
-- `aspire destroy`: the package adds publish and deploy steps only. Tear an environment down with Berthy, which
-  asks for confirmation. When a stateful app is among them (as the sample's `db` is), pass `--allow-recreate`,
-  for example
-  `berthy destroy --project <project> -e <env> --confirm <project>/<env> --allow-recreate --dry-run` then the same
-  without `--dry-run`.
+- `aspire destroy`: the package adds publish and deploy steps only. Tear an environment down with Berthy.
+  `--confirm` must name the project and environment as `<project>/<env>`, or Berthy refuses before it sends
+  anything. When a stateful app is among them (as the sample's `db` is), pass `--allow-recreate`. Run with
+  `--dry-run` first and read what it would remove, for example
+  `berthy destroy --project <project> -e <env> --confirm <project>/<env> --allow-recreate --dry-run`. The same
+  command without `--dry-run` removes it at once, with no prompt.
 - A package-owned drift check: Aspire's experimental one is used instead.
 
 ## Berthy limits
