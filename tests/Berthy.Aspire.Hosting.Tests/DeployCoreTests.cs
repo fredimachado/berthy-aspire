@@ -56,6 +56,9 @@ public class DeployCoreTests
     [InlineData("[\"" + Repository + "@sha256:bad\"]", Repository, null, InvalidImageList)]
     [InlineData("[\"acme/x@" + Digest + "\"]", "docker.io/acme/x", Digest, null)]
     [InlineData("[\"x@" + Digest + "\"]", "docker.io/library/x", Digest, null)]
+    [InlineData("[\"localhost/web@" + Digest + "\"]", "docker.io/localhost/web", null,
+        "Could not read the pushed digest of web: the image was not pushed to docker.io/localhost/web.")]
+    [InlineData("[\"acme/web@" + Digest + "\"]", "index.docker.io/acme/web", Digest, null)]
     public void SelectRepoDigest_reads_the_digest_for_the_repository(
         string json, string repository, string? expectedDigest, string? expectedError)
     {
@@ -95,17 +98,33 @@ public class DeployCoreTests
     }
 
     [Fact]
-    public void Reconcile_refuses_an_image_the_manifest_changed()
+    public void Reconcile_keeps_an_image_with_a_short_docker_hub_name()
     {
         var manifest = new BerthyManifest { Project = "shop" };
-        manifest.Apps["web"] = new BerthyApp { Kind = BerthyAppKind.Image, Image = "ghcr.io/other/web" };
+        manifest.Apps["web"] = new BerthyApp { Kind = BerthyAppKind.Image, Image = "acme/web" };
+        var web = new ContainerResource("web");
+        var image = new ImageReference("docker.io/acme/web", "latest");
+
+        var versions = BerthyDeploy.Reconcile(manifest, [("web", web, image)]);
+
+        Assert.Equal(new PlannedVersion("web", web, image), Assert.Single(versions));
+    }
+
+    [Theory]
+    [InlineData("ghcr.io/other/web", Repository)]
+    [InlineData("localhost/web", "docker.io/localhost/web")]
+    [InlineData("docker.io/acme/web:1.0", "docker.io/acme/web")]
+    public void Reconcile_refuses_an_image_the_manifest_changed(string manifestImage, string repository)
+    {
+        var manifest = new BerthyManifest { Project = "shop" };
+        manifest.Apps["web"] = new BerthyApp { Kind = BerthyAppKind.Image, Image = manifestImage };
         var web = new ContainerResource("web");
 
         var failure = Assert.Throws<DistributedApplicationException>(() =>
-            BerthyDeploy.Reconcile(manifest, [("web", web, new ImageReference(Repository, "latest"))]));
+            BerthyDeploy.Reconcile(manifest, [("web", web, new ImageReference(repository, "latest"))]));
 
         Assert.Equal(
-            "The manifest gives app web the image ghcr.io/other/web, and Aspire pushed it to ghcr.io/acme/web: berthy would deploy a digest from another repository. Change the image in the manifest callback, or the registry in the app model.",
+            $"The manifest gives app web the image {manifestImage}, and Aspire pushed it to {repository}: berthy would deploy a digest from another repository. Change the image in the manifest callback, or the registry in the app model.",
             failure.Message);
     }
 

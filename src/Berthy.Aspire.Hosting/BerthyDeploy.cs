@@ -65,7 +65,8 @@ internal static class BerthyDeploy
                 continue;
             }
 
-            if (!string.Equals(publishedApp.Image, image.Repository, StringComparison.Ordinal))
+            if (publishedApp.Image is not { } manifestImage ||
+                !string.Equals(NormalizeRepository(manifestImage), NormalizeRepository(image.Repository), StringComparison.Ordinal))
             {
                 throw new DistributedApplicationException(
                     $"The manifest gives app {app} the image {publishedApp.Image}, and Aspire pushed it to {image.Repository}: berthy would deploy a digest from another repository. Change the image in the manifest callback, or the registry in the app model.");
@@ -90,7 +91,7 @@ internal static class BerthyDeploy
             throw new DistributedApplicationException(invalidImageList, ex);
         }
 
-        var dockerRepository = DockerRepository(repository);
+        var dockerRepository = NormalizeRepository(repository);
         ImageDigest? selected = null;
         foreach (var entry in entries ?? [])
         {
@@ -100,7 +101,7 @@ internal static class BerthyDeploy
                 throw new DistributedApplicationException(invalidImageList);
             }
 
-            if (!string.Equals(DockerRepository(entry[..separator]), dockerRepository, StringComparison.Ordinal))
+            if (!string.Equals(NormalizeRepository(entry[..separator]), dockerRepository, StringComparison.Ordinal))
             {
                 continue;
             }
@@ -117,16 +118,25 @@ internal static class BerthyDeploy
             $"Could not read the pushed digest of {resourceName}: the image was not pushed to {repository}.");
     }
 
-    private static string DockerRepository(string repository)
+    // Match Docker's splitDockerDomain so both checks agree with Berthy's image parser.
+    private static string NormalizeRepository(string repository)
     {
-        const string dockerHub = "docker.io/";
-        const string officialImages = "docker.io/library/";
-        if (repository.StartsWith(officialImages, StringComparison.Ordinal) &&
-            !repository.AsSpan(officialImages.Length).Contains('/'))
+        const string dockerHub = "docker.io";
+        var separator = repository.IndexOf('/');
+        if (separator >= 0)
         {
-            return repository[officialImages.Length..];
+            var first = repository[..separator];
+            if (first is dockerHub or "index.docker.io")
+            {
+                repository = repository[(separator + 1)..];
+            }
+            else if (first == "localhost" || first.AsSpan().ContainsAny('.', ':') ||
+                !string.Equals(first, first.ToLowerInvariant(), StringComparison.Ordinal))
+            {
+                return repository;
+            }
         }
 
-        return repository.StartsWith(dockerHub, StringComparison.Ordinal) ? repository[dockerHub.Length..] : repository;
+        return repository.Contains('/') ? $"{dockerHub}/{repository}" : $"{dockerHub}/library/{repository}";
     }
 }
