@@ -76,4 +76,30 @@ public class PublishGoldenTests
         Golden.AssertMatches(nameof(Customized), model.OutputDirectory);
         BerthyCli.AssertValid(model.OutputDirectory);
     }
+
+    [Fact]
+    public async Task Quoting()
+    {
+        using var model = TestAppModel.Create();
+        model.Builder.AddContainerRegistry("registry", "registry.example.com", "acme");
+        model.Builder.AddBerthyProject("shop");
+
+        model.Builder.Configuration["Parameters:port"] = "8080";
+        var port = model.Builder.AddParameter("port");
+        var token = model.Builder.AddParameter("token", secret: true);
+
+        model.Builder.AddDockerfile("api", model.NewContextDirectory("api"))
+            .PublishAsBerthyApp(role: "1")
+            .WithEnvironment("PORT", port)
+            .WithEnvironment("FLAG", "true")
+            .WithEnvironment("PRICE", "$5")
+            .WithEnvironment("NOTE", "a: b")
+            .WithEnvironment("HASH", "#x")
+            .WithEnvironment("MIXED", ReferenceExpression.Create($"{token}$"));
+
+        await model.RunAsync();
+
+        Golden.AssertMatches(nameof(Quoting), model.OutputDirectory);
+        BerthyCli.AssertValid(model.OutputDirectory);
+    }
 }
