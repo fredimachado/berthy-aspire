@@ -1,50 +1,63 @@
-# Berthy.Aspire.Hosting (spike)
+# Berthy.Aspire.Hosting
 
-Publishes an Aspire app model as a Berthy manifest. `aspire publish` writes `berthy.yml` and one Compose file
-per Compose app; Berthy deploys them. This is a working spike against Aspire 17.0 and Berthy 1.0.0: it has no
-tests yet, and no deploy step.
+Publishes an Aspire app model as a Berthy manifest and deploys it with the berthy CLI.
+`aspire publish` writes `berthy.yml` and one Compose file per Compose app.
+`aspire deploy` builds and pushes each image app, then runs `berthy deploy` with each pushed digest.
+
+## Install
+
+```text
+dotnet add package Berthy.Aspire.Hosting
+```
+
+Needs Aspire 17 and Berthy 1.0.0.
 
 ## Use
 
+The sample AppHost (`samples/Berthy.Aspire.Sample.AppHost`) wires the package like this:
+
 ```csharp
+using Aspire.Hosting;
+using Aspire.Hosting.ApplicationModel;
+
+var builder = DistributedApplication.CreateBuilder(args);
+
 #pragma warning disable ASPIRECOMPUTE003 // AddContainerRegistry is experimental in Aspire 17
-builder.AddContainerRegistry("ghcr", "ghcr.io", "fredimachado");   // where CI pushes the built images
-builder.AddBerthyProject("productdetails")                           // the Berthy project name
-    .WithRegistryCredential("ghcr.io", "fredimachado", "GHCR_TOKEN");
+builder.AddContainerRegistry("registry", "ghcr.io", "acme");
+#pragma warning restore ASPIRECOMPUTE003
+builder.AddBerthyProject("sample")
+    .WithDeployment(builder.Configuration["Berthy:Environment"] ?? "dev");
+
+var dbPassword = builder.AddParameter("db-password", new GenerateParameterDefault { MinLength = 32, Special = false }, secret: true);
+var db = builder.AddContainer("db", "postgres", "17-alpine")
+    .WithEnvironment("POSTGRES_PASSWORD", dbPassword)
+    .WithVolume("db-data", "/var/lib/postgresql/data")
+    .WithEndpoint(targetPort: 5432, name: "tcp", scheme: "tcp");
+
+builder.AddDockerfile("web", "web")
+    .WithHttpEndpoint(targetPort: 80)
+    .WithHttpProbe(ProbeType.Readiness, "/")
+    .WithEnvironment("DATABASE_URL", ReferenceExpression.Create(
+        $"postgres://postgres:{dbPassword}@{db.GetEndpoint("tcp").Property(EndpointProperty.HostAndPort)}/postgres"))
+    .WaitFor(db);
+
+builder.Build().Run();
 ```
+
+`WithDeployment` takes an optional second argument: the berthy CLI path, a file name on PATH or a full path
+(`WithDeployment(environment, berthyPath)`). The default is `berthy`.
+
+## Publish
+
+Run from the AppHost's folder, or pass `--apphost` with the AppHost `.csproj`. The Aspire CLI writes its own
+`aspire.config.json` into the working folder.
 
 ```text
 aspire publish -o .berthy
 ```
 
-The Berthy CLI finds `.berthy/berthy.yml` from the repository root. Commit the generated files, and write
-`berthy.<environment>.yml` overlays by hand next to them.
-
-## Check the committed manifest in CI
-
-Opt into Aspire's experimental output diffing so CI fails when the AppHost changed but nobody published again:
-
-```csharp
-#pragma warning disable ASPIREPIPELINES005 // output diffing is experimental in Aspire 17
-builder.WithOutputDiffing();          // adds the step publish-and-diff
-#pragma warning restore ASPIREPIPELINES005
-```
-
-```text
-aspire do publish-and-diff -o .berthy --non-interactive
-```
-
-The check regenerates into the folder, then compares the result against the folder as it was before the run, so CI
-checks the committed copy. It needs the same parameters as publish. When a file it compares differs it exits non-zero
-and lists the `Added:`, `Changed:` or `Removed:` paths, for example:
-
-```text
-Pipeline output changed:
-  Changed: berthy.yml
-```
-
-In a Git work tree it compares the tracked files and the untracked files Git does not ignore, using Git's canonical
-hashes so CRLF checkouts do not show false drift. Every generated file must be committed, not ignored.
+Commit the generated files. Write `berthy.<environment>.yml` overlays by hand next to them. The Berthy CLI finds
+`.berthy/berthy.yml` from the repository root when you run it there.
 
 ## How the app model maps
 
@@ -66,34 +79,133 @@ Aspire owns the topology (what runs, how it connects). The overlays own everythi
 | `WithHttpProbe(ProbeType.Readiness, path)` | role `readiness.path` |
 | Command-line args, container entrypoint | role `command` / `entrypoint`, or the Compose service's |
 
-Left out, with a warning: bind mounts (Berthy mounts named volumes only), variables whose names Berthy refuses,
-references to https endpoints (nothing on the network serves TLS).
+Left out with a warning: bind mounts (Berthy mounts named volumes only), and variables whose names Berthy refuses
+(only letters, digits and `_`, and nothing that starts with `BERTHY_`).
+
+Left out without a warning: references to https endpoints. Nothing on the network serves TLS, so
+`MapEnvironmentAsync` skips those values silently.
 
 Never generated: `protected`, `replicas`, `resources`, `hostnames`, `ingress`, `backups`, `destinations`,
 `alerts`, `probes`, `jobs`, `migrations`, `hooks`. They go in the overlays, or through `ConfigureManifest` and
 `PublishAsBerthyApp(configure: ...)` when every environment shares them.
 
-## Workflow
+### Generated-file rules
 
-1. A developer changes the AppHost, runs `aspire publish -o .berthy`, and commits the result. The diff of
-   `berthy.yml` is reviewed like code.
-2. CI builds and pushes the images (`aspire do push`, with a tag set through `WithRemoteImageTag`).
-3. CI deploys with `berthy deploy -e prod --version <app>=sha256:... ...`, one `--version` per image app.
+Every file the publisher writes starts with this marker on line 1:
 
-## Open questions and gaps
+```text
+# Generated from the Aspire app model by Berthy.Aspire.Hosting. Do not edit: publish again instead.
+```
 
-In this package:
+- Files with that marker are the package's. A later publish may overwrite or remove them.
+- A generated `compose/<app>.yml` for an app that is gone is removed.
+- Hand-written files (no marker on line 1), overlays, other paths, subfolders, non-`.yml` names and links are never
+  overwritten or removed.
+- A linked `compose` folder is refused before any write.
+- Each file is written to a temporary sibling, then moved into place, so a failed write leaves the previous file as it was.
+- An interrupted publish can leave a hidden `.<file>.<id>.tmp` next to its target. No later publish reads or removes
+  it. It is safe to delete.
 
-- A deploy step, so `aspire deploy` builds, pushes and runs `berthy deploy` with each image's digest.
-- A check that the committed manifest matches the app model, for CI.
-- Stale Compose files are not removed when an app goes away.
-- Tests: golden manifests from small app models, each checked with `berthy config validate`.
+### Health
 
-In Berthy (found with ProductDetails):
+Berthy needs each image role to have either `health` in the manifest or a `HEALTHCHECK` in the image. Without one,
+the deploy fails with `role preflight failed`.
+
+The publisher writes no `health`. Images that .NET projects build have no `HEALTHCHECK`. For those, set it in
+`ConfigureManifest`, for example:
+
+```csharp
+builder.AddBerthyProject("sample")
+    .ConfigureManifest(manifest =>
+    {
+        manifest.Apps["api"].Roles["web"].Health = new() { Uptime = "20s" };
+    });
+```
+
+A Dockerfile app can use a `HEALTHCHECK` instruction instead, as the sample's `web` does. `Uptime` needs berthy
+0.9.0 or later. Set exactly one of `Test` and `Uptime`.
+
+## Deploy
+
+```text
+aspire deploy -o .berthy
+```
+
+The deploy step builds and pushes each image app, reads each pushed digest from the container runtime's
+`RepoDigests` for the pushed tag (after Aspire's push), and runs:
+
+```text
+berthy deploy -e <env> --manifest-dir .berthy --version <app>=sha256:<64 hex> …
+```
+
+with one `--version` per image app that is still an image app with the same repository in the published manifest.
+Compose apps get none. Only Docker has been verified for that digest read; Podman has not.
+
+For an image Aspire built in the same run, that digest is the one just pushed. A pulled, partly local
+multi-platform image can leave a digest the registry does not have: berthy then fails to pull it, and never
+deploys a wrong image.
+
+Aspire's `deploy-prereq` step gives every built image the same remote tag, `aspire-deploy-<yyyyMMddHHmmss>`, for
+that one deploy. It does this only for an image that has no push-options callback. Any
+`ContainerImagePushOptionsCallbackAnnotation` (`WithRemoteImageTag`, `WithRemoteImageName`, or one of your own)
+makes it skip the image. Such an image keeps the tag its callbacks set, or `latest` when none sets one. Berthy
+deploys by digest, so the tag only names the push. The builds also wait for `deploy-prereq` during
+`aspire do push`, so the same tag rule applies there.
+
+An image app that a manifest callback removed is still pushed but not deployed. A callback that changes an image
+app's `image` stops the deploy. Do not override `image` in overlays of apps Aspire builds: the package reconciles
+against the base manifest only, and berthy would then deploy the digest against the overlay's repository.
+
+The overlay `berthy.<env>.yml` must already exist in the output folder. A missing overlay stops the deploy before
+berthy runs. berthy's own stdout and stderr stream into the Aspire step log. berthy's config and token come from
+the environment (`BERTHY_CONFIG`, the token variable the config names). `aspire publish` never runs berthy.
+
+## Check the committed manifest in CI
+
+Opt into Aspire's experimental output diffing so CI fails when the AppHost changed but nobody published again:
+
+```csharp
+#pragma warning disable ASPIREPIPELINES005 // output diffing is experimental in Aspire 17
+builder.WithOutputDiffing();          // adds the step publish-and-diff
+#pragma warning restore ASPIREPIPELINES005
+```
+
+```text
+aspire do publish-and-diff -o .berthy --non-interactive
+```
+
+The check regenerates into the folder, then compares the result against the folder as it was before the run, so CI
+checks the committed copy. It needs the same parameters as publish. When a file it compares differs it exits
+non-zero and lists the `Added:`, `Changed:` or `Removed:` paths, for example:
+
+```text
+Pipeline output changed:
+  Changed: berthy.yml
+```
+
+In a Git work tree it compares the tracked files and the untracked files Git does not ignore, using Git's
+canonical hashes so CRLF checkouts do not show false drift. Every generated file must be committed, not ignored.
+
+## Not in this release
+
+- Deploying a subset of apps, or a dry run, through `aspire deploy`: use the berthy CLI.
+- Runtimes other than Docker and Podman for reading the digest: Aspire 17's push API returns no digest.
+- `aspire destroy`.
+- A package-owned drift check: Aspire's experimental one is used instead.
+
+## Berthy limits
 
 - Variable names: Aspire's service discovery variables carry resource names with hyphens
   (`services__productdetails-api__http__0`). Berthy refuses `-` in a variable name, so the package leaves them out.
-- One-shot tasks: `productdetails-dbmigration` runs and exits. An image app's role must keep running, so it does
-  not fit an image app.
-- Optional secrets: an `AsOptional()` secret parameter (`admin-password`) must still be set before Berthy deploys.
-- Deploying every app: with several image apps, `berthy deploy` needs one `--version app=...` per app.
+- One-shot tasks: a container that runs and exits does not fit an image app's role, which must keep running. Put
+  one-shots in Compose, or as Berthy migrations or hooks.
+- Optional secrets: an `AsOptional()` secret parameter must still be set before Berthy deploys.
+- Deploying every app: a first deploy of several image apps needs one `--version app=…` per image app. Later
+  deploys can omit an app to keep the version it already runs. `aspire deploy` fills the versions for you.
+
+## Versioning
+
+This package is `0.x` while the Aspire pipeline APIs it uses are experimental. `VersionPrefix` is `0.1.0` in the
+csproj. CI packs `0.1.0-ci.<run>` and uploads the nupkg as an artifact. Cutting a release means setting the
+version, `dotnet pack -c Release`, and `dotnet nuget push` by the maintainer. Publishing to nuget.org is not
+automated.
