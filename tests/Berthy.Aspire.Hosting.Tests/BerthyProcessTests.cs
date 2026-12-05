@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.RegularExpressions;
@@ -8,51 +9,126 @@ namespace Berthy.Aspire.Hosting.Tests;
 public sealed partial class BerthyProcessTests : IDisposable
 {
     private static readonly TimeSpan Watchdog = TimeSpan.FromMinutes(2);
-    private static readonly TimeSpan DescendantExitWait = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan ChildExitWait = TimeSpan.FromSeconds(30);
 
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("berthy-aspire-process-");
     private Process? _descendant;
+
+    // The FakeBerthy process a test found by the pid it printed: teardown kills it, so a regression cannot leak it.
+    private Process? _berthy;
 
     private string[] Arguments => ["deploy", "-e", "dev", "--manifest-dir", _directory.FullName];
 
     private string CallPath => Path.Combine(_directory.FullName, "fake-berthy.json");
 
-    // Every child has exited before the folder goes: the runner waits for FakeBerthy, and the descendant test kills
-    // and waits for its descendant. That wait is bounded: on Linux .NET polls a pid that is not its child, and a killed
-    // orphan that nobody reaps (a container whose PID 1 does not reap) stays a zombie and counts as running.
+    private string ModePath => Path.Combine(_directory.FullName, "fake-berthy-mode");
+
+    // Every child has exited before the folder goes: the runner waits for FakeBerthy, and teardown kills and waits for
+    // any FakeBerthy process a test found by its pid. That wait is bounded: on Linux .NET polls a pid that is not its
+    // child, and a killed orphan that nobody reaps (a container whose PID 1 does not reap) stays a zombie and counts as
+    // running.
     public void Dispose()
     {
-        var descendantGone = true;
-        if (_descendant is { } descendant)
-        {
-            try
-            {
-                try
-                {
-                    descendant.Kill();
-                }
-                catch (InvalidOperationException) when (descendant.HasExited)
-                {
-                    // It ended on its own.
-                }
-
-                descendantGone = descendant.WaitForExit(DescendantExitWait);
-            }
-            finally
-            {
-                descendant.Dispose();
-            }
-        }
+        var berthyGone = KillAndWait(_berthy);
+        var descendantGone = KillAndWait(_descendant);
 
         try
         {
             _directory.Delete(recursive: true);
         }
-        catch (Exception exception) when (!descendantGone && exception is IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (!(berthyGone && descendantGone) && exception is IOException or UnauthorizedAccessException)
         {
-            // The descendant was killed but not seen to exit, so it may still hold the folder. Leave it rather than
-            // fail a test whose result is already decided.
+            // A child was killed but not seen to exit, so it may still hold the folder. Leave it rather than fail a
+            // test whose result is already decided.
         }
+    }
+
+    private static bool KillAndWait(Process? process)
+    {
+        if (process is null)
+        {
+            return true;
+        }
+
+        try
+        {
+            try
+            {
+                process.Kill();
+            }
+            catch (InvalidOperationException) when (process.HasExited)
+            {
+                // It ended on its own.
+            }
+
+            return process.WaitForExit(ChildExitWait);
+        }
+        finally
+        {
+            process.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task Cancelling_while_berthy_runs_kills_it_before_the_run_ends()
+    {
+        File.WriteAllText(ModePath, "block");
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var blocking = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var run = BerthyProcess.RunAsync(DeployStepTests.FakeBerthyPath, Arguments, line =>
+        {
+            if (BlockingLine().Match(line) is { Success: true } match)
+            {
+                _berthy = TryGetProcess(int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture));
+                if (_berthy is null)
+                {
+                    blocking.TrySetException(new InvalidOperationException("FakeBerthy exited while it should block."));
+                }
+                else
+                {
+                    blocking.TrySetResult();
+                }
+            }
+        }, _ => { }, stop.Token);
+
+        // A failure here cancels the run, which kills the child unless the kill is what broke.
+        await CompletesWithinWatchdogAsync(blocking.Task, stop.CancelAsync);
+        await blocking.Task;
+        Assert.False(run.IsCompleted);
+        await stop.CancelAsync();
+
+        await CompletesWithinWatchdogAsync(run, KillBerthyAsync);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+        Assert.True(_berthy!.HasExited, "berthy still runs after the cancelled run returned.");
+
+        Task KillBerthyAsync()
+        {
+            _berthy?.Kill();
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task Berthy_finds_its_standard_input_at_its_end()
+    {
+        File.WriteAllText(ModePath, "stdin");
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var lines = new ConcurrentQueue<string>();
+
+        var run = BerthyProcess.RunAsync(DeployStepTests.FakeBerthyPath, Arguments, line =>
+        {
+            lines.Enqueue(line);
+            if (ReadingStdinLine().Match(line) is { Success: true } match)
+            {
+                _berthy = TryGetProcess(int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture));
+            }
+        }, _ => { }, stop.Token);
+
+        // A child that waits for input which never ends is released by cancelling the run, and by teardown's kill.
+        await CompletesWithinWatchdogAsync(run, stop.CancelAsync);
+        Assert.Equal(0, await run);
+        Assert.Contains("fake berthy: stdin held 0 bytes", lines);
     }
 
     [Fact]
@@ -82,7 +158,7 @@ public sealed partial class BerthyProcessTests : IDisposable
     [Fact]
     public async Task A_sink_that_throws_does_not_stall_a_child_that_fills_the_pipe()
     {
-        File.WriteAllText(Path.Combine(_directory.FullName, "fake-berthy-mode"), "flood");
+        File.WriteAllText(ModePath, "flood");
         var failure = new InvalidOperationException("the sink failed");
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
 
@@ -95,7 +171,7 @@ public sealed partial class BerthyProcessTests : IDisposable
     [Fact]
     public async Task Cancelling_while_a_descendant_holds_stdout_ends_the_run_at_once()
     {
-        File.WriteAllText(Path.Combine(_directory.FullName, "fake-berthy-mode"), "descendant");
+        File.WriteAllText(ModePath, "descendant");
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         var launched = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         Process? launcher = null;
@@ -172,4 +248,10 @@ public sealed partial class BerthyProcessTests : IDisposable
 
     [GeneratedRegex(@"^fake berthy: descendant (\d+) launcher (\d+)$")]
     private static partial Regex DescendantLine();
+
+    [GeneratedRegex(@"^fake berthy: blocking (\d+)$")]
+    private static partial Regex BlockingLine();
+
+    [GeneratedRegex(@"^fake berthy: reading stdin (\d+)$")]
+    private static partial Regex ReadingStdinLine();
 }

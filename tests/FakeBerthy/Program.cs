@@ -8,6 +8,8 @@ using System.Text.Json;
 //   flood       write 2 MiB to stdout, more than a pipe holds, before exiting
 //   descendant  leave behind a copy of itself that holds stdout and keeps writing to it, then exit. The copy is a
 //               grandchild whose parent has already exited, so killing this process's tree cannot reach it.
+//   block       print its pid, then run until it is killed
+//   stdin       print its pid, read stdin to its end, then print how many bytes it held
 // Called as "image inspect …", it stands in for the docker CLI instead; see that case below.
 switch (args)
 {
@@ -77,6 +79,29 @@ switch (File.Exists(modeFile) ? File.ReadAllText(modeFile).Trim() : "")
             Console.WriteLine(line);
         }
 
+        break;
+    case "block":
+        // Runs until it is killed: no timer, only a handle nothing sets.
+        Console.WriteLine($"fake berthy: blocking {Environment.ProcessId}");
+        using (var never = new ManualResetEventSlim())
+        {
+            never.Wait();
+        }
+
+        return 0;
+    case "stdin":
+        Console.WriteLine($"fake berthy: reading stdin {Environment.ProcessId}");
+        var buffer = new byte[4096];
+        long total = 0;
+        using (var stdin = Console.OpenStandardInput())
+        {
+            for (int read; (read = stdin.Read(buffer)) > 0;)
+            {
+                total += read;
+            }
+        }
+
+        Console.WriteLine($"fake berthy: stdin held {total} bytes");
         break;
     case "descendant":
         var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
