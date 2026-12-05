@@ -22,10 +22,16 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
 {
     public const string ManifestFileName = "berthy.yml";
 
+    // Line 1 of every file the publisher writes. Never change it: it is how a later publish recognises its own files.
+    internal const string GeneratedMarker =
+        "# Generated from the Aspire app model by Berthy.Aspire.Hosting. Do not edit: publish again instead.";
+
     private const string Header =
-        "# Generated from the Aspire app model by Berthy.Aspire.Hosting. Do not edit: publish again instead.\n" +
+        GeneratedMarker + "\n" +
         "# Settings that differ per environment (protected, replicas, hostnames, ingress, backups, alerts)\n" +
         "# belong in berthy.<environment>.yml next to this file.\n";
+
+    internal const string ComposeDirectory = "compose";
 
     // By name, as Aspire's own publishers do: an endpoint can point at another instance of the same resource.
     private readonly Dictionary<IResource, Planned> _planned = new(ByName.Instance);
@@ -96,7 +102,7 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
         }
 
         var path = Path.Combine(outputDirectory, ManifestFileName);
-        await File.WriteAllTextAsync(path, Header + Yaml.Write(ToYaml(manifest)), Ct).ConfigureAwait(false);
+        await WriteAsync(path, Header + Yaml.Write(ToYaml(manifest))).ConfigureAwait(false);
 
         foreach (var warning in _warnings)
         {
@@ -172,7 +178,7 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
             var composePath = Path.Combine(outputDirectory, "compose", $"{planned.App}.yml");
             Directory.CreateDirectory(Path.GetDirectoryName(composePath)!);
             var compose = ComposeFile(planned, app.Env.Names, entrypoint, args, volumes);
-            await File.WriteAllTextAsync(composePath, Header + Yaml.Write(compose), Ct).ConfigureAwait(false);
+            await WriteAsync(composePath, Header + Yaml.Write(compose)).ConfigureAwait(false);
         }
 
         foreach (var annotation in resource.Annotations.OfType<BerthyAppAnnotation>())
@@ -673,6 +679,9 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
     }
 
     // ---- Helpers ----------------------------------------------------------------------------------------------
+
+    private Task WriteAsync(string path, string content) =>
+        GeneratedFiles.ReplaceAsync(context.Services.GetRequiredService<IOutputFileWriter>(), path, content, Ct);
 
     private void Warn(string message)
     {

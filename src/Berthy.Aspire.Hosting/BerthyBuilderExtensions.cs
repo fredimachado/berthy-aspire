@@ -1,5 +1,6 @@
 using Aspire.Hosting.ApplicationModel;
 using Berthy.Aspire.Hosting;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Aspire.Hosting;
 
@@ -20,6 +21,7 @@ public static class BerthyBuilderExtensions
         ArgumentException.ThrowIfNullOrEmpty(name);
 
         var resource = new BerthyProjectResource(name);
+        builder.Services.TryAddSingleton<IOutputFileWriter, FileOutputWriter>();
 
         // In run mode the project is not a resource, so the dashboard does not show it.
         return builder.ExecutionContext.IsRunMode
