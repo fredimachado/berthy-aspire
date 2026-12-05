@@ -129,6 +129,38 @@ public class DeployCoreTests
     }
 
     [Fact]
+    public void Reconcile_refuses_two_apps_that_push_one_reference()
+    {
+        var manifest = new BerthyManifest { Project = "shop" };
+        manifest.Apps["web"] = new BerthyApp { Kind = BerthyAppKind.Image, Image = "acme/web" };
+        manifest.Apps["api"] = new BerthyApp { Kind = BerthyAppKind.Image, Image = "docker.io/acme/web" };
+
+        var failure = Assert.Throws<DistributedApplicationException>(() => BerthyDeploy.Reconcile(manifest,
+            [("web", new ContainerResource("web"), new ImageReference("acme/web", "latest")),
+                ("api", new ContainerResource("api"), new ImageReference("docker.io/acme/web", "latest"))]));
+
+        Assert.Equal(
+            "Apps web and api both push docker.io/acme/web:latest: berthy would deploy one digest for both images. Give each app its own repository or tag in the app model.",
+            failure.Message);
+    }
+
+    [Fact]
+    public void Reconcile_keeps_two_apps_on_one_repository_with_different_tags()
+    {
+        var manifest = new BerthyManifest { Project = "shop" };
+        manifest.Apps["web"] = new BerthyApp { Kind = BerthyAppKind.Image, Image = Repository };
+        manifest.Apps["api"] = new BerthyApp { Kind = BerthyAppKind.Image, Image = Repository };
+        var web = new ContainerResource("web");
+        var api = new ContainerResource("api");
+        var webImage = new ImageReference(Repository, "web");
+        var apiImage = new ImageReference(Repository, "api");
+
+        var versions = BerthyDeploy.Reconcile(manifest, [("web", web, webImage), ("api", api, apiImage)]);
+
+        Assert.Equal([new PlannedVersion("web", web, webImage), new PlannedVersion("api", api, apiImage)], versions);
+    }
+
+    [Fact]
     public async Task Publish_hands_its_final_manifest_to_the_project()
     {
         using var model = TestAppModel.Create();

@@ -58,6 +58,7 @@ internal static class BerthyDeploy
         BerthyManifest published, IEnumerable<(string App, IResource Resource, ImageReference Image)> built)
     {
         var versions = new List<PlannedVersion>();
+        var pushedBy = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (app, resource, image) in built)
         {
             if (!published.Apps.TryGetValue(app, out var publishedApp) || publishedApp.Kind != BerthyAppKind.Image)
@@ -70,6 +71,14 @@ internal static class BerthyDeploy
             {
                 throw new DistributedApplicationException(
                     $"The manifest gives app {app} the image {publishedApp.Image}, and Aspire pushed it to {image.Repository}: berthy would deploy a digest from another repository. Change the image in the manifest callback, or the registry in the app model.");
+            }
+
+            // The reader inspects the one local tag, which belongs to whichever image was tagged last.
+            var reference = $"{NormalizeRepository(image.Repository)}:{image.Tag ?? "latest"}";
+            if (!pushedBy.TryAdd(reference, app))
+            {
+                throw new DistributedApplicationException(
+                    $"Apps {pushedBy[reference]} and {app} both push {reference}: berthy would deploy one digest for both images. Give each app its own repository or tag in the app model.");
             }
 
             versions.Add(new PlannedVersion(app, resource, image));

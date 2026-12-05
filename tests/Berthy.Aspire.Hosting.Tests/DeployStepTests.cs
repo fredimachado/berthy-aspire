@@ -136,6 +136,20 @@ public sealed class DeployStepTests : IDisposable
     }
 
     [Fact]
+    public async Task Two_image_apps_that_push_one_reference_stop_the_deploy_before_any_digest_read()
+    {
+        var shop = Shop(configureApi: api => api.WithRemoteImageName("shared"), configureWeb: web => web.WithRemoteImageName("shared"));
+
+        var failure = await Assert.ThrowsAsync<DistributedApplicationException>(() => RunWithWatchdogAsync(shop.Model));
+
+        Assert.Equal(
+            "Apps api and web both push registry.example.com/acme/shared:latest: berthy would deploy one digest for both images. Give each app its own repository or tag in the app model.",
+            failure.Message);
+        Assert.Empty(shop.Reader.Requests);
+        Assert.False(File.Exists(CallPath(shop.Model)));
+    }
+
+    [Fact]
     public async Task Deploy_without_WithDeployment_fails_and_names_the_call()
     {
         var shop = Shop(withDeployment: false);
@@ -264,6 +278,7 @@ public sealed class DeployStepTests : IDisposable
     private ShopModel Shop(
         Action<IResourceBuilder<BerthyProjectResource>>? configureProject = null,
         Action<IResourceBuilder<ContainerResource>>? configureApi = null,
+        Action<IResourceBuilder<ContainerResource>>? configureWeb = null,
         string step = "deploy",
         bool withDeployment = true,
         bool writeOverlay = true,
@@ -292,7 +307,8 @@ public sealed class DeployStepTests : IDisposable
 
         var api = builder.AddDockerfile("api", model.NewContextDirectory("api")).WithHttpEndpoint(targetPort: 8080);
         configureApi?.Invoke(api);
-        builder.AddDockerfile("web", model.NewContextDirectory("web")).WithHttpEndpoint(targetPort: 80);
+        var web = builder.AddDockerfile("web", model.NewContextDirectory("web")).WithHttpEndpoint(targetPort: 80);
+        configureWeb?.Invoke(web);
         builder.AddDockerfile("worker", model.NewContextDirectory("worker"));
         builder.AddContainer("db", "postgres", "17-alpine").WithEndpoint(targetPort: 5432, name: "tcp", scheme: "tcp");
 
