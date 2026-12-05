@@ -60,12 +60,13 @@ internal static class BerthyProcess
         var output = new Output();
         var readStdout = output.PumpAsync(process.StandardOutput, stdout);
         var readStderr = output.PumpAsync(process.StandardError, stderr);
+        var drain = Task.WhenAll(readStdout, readStderr);
         try
         {
             await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
 
             // A descendant the child left behind can hold the pipes open after the exit: the drain still ends on cancellation.
-            await Task.WhenAll(readStdout, readStderr).WaitAsync(cancellationToken).ConfigureAwait(false);
+            await drain.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -88,6 +89,7 @@ internal static class BerthyProcess
             output.Detach();
             Observe(readStdout);
             Observe(readStderr);
+            Observe(drain);
             throw;
         }
 
@@ -99,9 +101,10 @@ internal static class BerthyProcess
         return process.ExitCode;
     }
 
-    // A pump that failed before the cancellation is never awaited; reading its exception keeps it from going unobserved.
-    private static void Observe(Task pump) =>
-        _ = pump.ContinueWith(static task => _ = task.Exception, CancellationToken.None,
+    // A pump, or the drain that combines them, is never awaited after a cancellation; reading its exception keeps a
+    // later fault from going unobserved.
+    private static void Observe(Task task) =>
+        _ = task.ContinueWith(static faulted => _ = faulted.Exception, CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
     /// <summary>
