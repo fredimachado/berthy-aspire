@@ -111,7 +111,7 @@ internal static partial class Yaml
     };
 
     // Plain only for values that start with a letter and hold no YAML indicator, so "8080", "1.0" and
-    // "2026-01-01" are quoted.
-    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_./-]*$")]
+    // "2026-01-01" are quoted. \z (not $) so a trailing newline does not count as the end.
+    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_./-]*\z")]
     private static partial Regex PlainSafe();
 }

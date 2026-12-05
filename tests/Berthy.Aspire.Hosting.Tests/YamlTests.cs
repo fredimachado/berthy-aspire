@@ -83,6 +83,14 @@ public class YamlTests
         Assert.Equal(ScalarStyle.Plain, KeyStyle(yaml));
     }
 
+    [Theory]
+    [InlineData("abc\n")]
+    [InlineData("ab\ncd")]
+    public void ReadsAsString_is_false_when_the_value_holds_a_newline(string value)
+    {
+        Assert.False(Yaml.ReadsAsString(value));
+    }
+
     [Fact]
     public void Typed_values_are_plain()
     {
@@ -92,7 +100,9 @@ public class YamlTests
             .Build()
             .Deserialize<Dictionary<string, object>>(yaml);
 
-        Assert.Equal(8080, Convert.ToInt32(map["port"]));
+        // YamlDotNet 18.1.0 types a plain 8080 as Int16; Convert.ToInt32 would also accept a quoted "8080".
+        Assert.IsType<short>(map["port"]);
+        Assert.Equal((short)8080, (short)map["port"]);
         Assert.IsType<bool>(map["x"]);
         Assert.True((bool)map["x"]);
     }
@@ -100,27 +110,41 @@ public class YamlTests
     [Fact]
     public void The_output_is_one_implicit_document_with_no_tags_or_anchors()
     {
-        var text = Yaml.Write(new YMap().Add("k", "v"));
+        AssertOneImplicitDocument(Yaml.Write(new YMap().Add("k", "v")));
+    }
+
+    [Fact]
+    public void A_long_value_stays_on_one_line()
+    {
+        var value = string.Join(' ', Enumerable.Repeat("word", 75));
+        Assert.True(value.Length >= 300);
+        var text = Yaml.Write(new YMap().Add("k", new YScalar(value)));
+        Assert.Single(text.TrimEnd('\n').Split('\n'));
+    }
+
+    private static void AssertOneImplicitDocument(string text)
+    {
         Assert.False(text.StartsWith("---", StringComparison.Ordinal));
 
+        var starts = new List<DocumentStart>();
         var parser = new Parser(new StringReader(text));
         while (parser.MoveNext())
         {
             Assert.IsNotType<AnchorAlias>(parser.Current);
+            if (parser.Current is DocumentStart start)
+            {
+                starts.Add(start);
+            }
+
             if (parser.Current is NodeEvent node)
             {
                 Assert.True(node.Anchor.IsEmpty);
                 Assert.True(node.Tag.IsEmpty);
             }
         }
-    }
 
-    [Fact]
-    public void A_long_value_stays_on_one_line()
-    {
-        var value = new string('a', 300);
-        var text = Yaml.Write(new YMap().Add("k", new YScalar(value)));
-        Assert.Single(text.TrimEnd('\n').Split('\n'));
+        var document = Assert.Single(starts);
+        Assert.True(document.IsImplicit);
     }
 
     private static ScalarStyle KeyStyle(string yaml)
