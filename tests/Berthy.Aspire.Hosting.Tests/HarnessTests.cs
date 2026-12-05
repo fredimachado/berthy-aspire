@@ -1,4 +1,6 @@
 using Aspire.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Xunit.Sdk;
 
 namespace Berthy.Aspire.Hosting.Tests;
@@ -14,6 +16,16 @@ public class HarnessTests
         Assert.Equal(model.RootDirectory, Path.GetDirectoryName(model.AspireHome));
         Assert.Equal(Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath())),
             Path.GetDirectoryName(model.RootDirectory));
+    }
+
+    [Fact]
+    public async Task The_test_app_model_does_not_host_the_auxiliary_backchannel()
+    {
+        using var model = TestAppModel.Create();
+        await using var app = model.Builder.Build();
+
+        Assert.DoesNotContain(app.Services.GetServices<IHostedService>(),
+            service => service.GetType().FullName == TestAppModel.AuxiliaryBackchannelServiceName);
     }
 
     [Fact]

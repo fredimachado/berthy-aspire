@@ -14,6 +14,8 @@ namespace Berthy.Aspire.Hosting.Tests;
 /// </summary>
 internal sealed class TestAppModel : IDisposable
 {
+    internal const string AuxiliaryBackchannelServiceName = "Aspire.Hosting.Backchannel.AuxiliaryBackchannelService";
+
     public IDistributedApplicationBuilder Builder { get; }
     public string OutputDirectory { get; }
     public string AspireHome { get; }
@@ -41,6 +43,16 @@ internal sealed class TestAppModel : IDisposable
             TrustDeveloperCertificate = false
         });
         Builder.Services.AddSingleton<IDeploymentStateManager, InMemoryDeploymentStateManager>();
+
+        // Aspire's auxiliary socket uses the OS user profile even when ASPIRE_HOME is set.
+        // AddHostedService<T> preserves T as the result type of its factory delegate.
+        var auxiliaryBackchannel = Builder.Services.SingleOrDefault(descriptor =>
+            descriptor.ServiceType == typeof(IHostedService) &&
+            (descriptor.ImplementationType ?? descriptor.ImplementationFactory?.GetType().GenericTypeArguments.LastOrDefault())
+                ?.FullName == AuxiliaryBackchannelServiceName)
+            ?? throw new InvalidOperationException(
+                $"Could not locate the Aspire hosted service '{AuxiliaryBackchannelServiceName}'. Review publish socket isolation before running tests.");
+        Builder.Services.Remove(auxiliaryBackchannel);
     }
 
     public static TestAppModel Create(string step = "publish", string? outputDirectory = null)
