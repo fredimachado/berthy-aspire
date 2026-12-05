@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  BERTHY_VERSION: v1.0.0
+  DOTNET_NOLOGO: "true"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+          global-json-file: global.json
+      - name: Install berthy ${{ env.BERTHY_VERSION }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runner_temp="$RUNNER_TEMP"
+          asset=berthy-linux-amd64
+          executable=berthy
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            runner_temp="$(cygpath -u "$runner_temp")"
+            asset=berthy-windows-amd64.exe
+            executable=berthy.exe
+          fi
+
+          cd "$(mktemp -d "$runner_temp/berthy.XXXXXX")"
+          gh release download "$BERTHY_VERSION" -R fredimachado/berthy -p "$asset" -p checksums.txt
+          sha256sum --check --ignore-missing checksums.txt
+          mv "$asset" "$executable"
+          chmod +x "$executable"
+          install_path="$PWD"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            install_path="$(cygpath -w "$install_path")"
+          fi
+          printf '%s\n' "$install_path" >> "$GITHUB_PATH"
+      - name: Print berthy version
+        run: berthy version
+      - run: dotnet build -c Release -p:ContinuousIntegrationBuild=true -p:VersionSuffix=ci.${{ github.run_number }}
+      - run: dotnet test -c Release --no-build
+      - run: dotnet pack src/Berthy.Aspire.Hosting -c Release --no-build -o artifacts -p:VersionSuffix=ci.${{ github.run_number }}
+      - uses: actions/upload-artifact@v7
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          name: nupkg
+          path: artifacts/*
