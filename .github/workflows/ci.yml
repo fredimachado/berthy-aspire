@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  BERTHY_VERSION: v1.0.0
+  BERTHY_VERSION: v1.0.1
   DOTNET_NOLOGO: "true"
 
 jobs:
