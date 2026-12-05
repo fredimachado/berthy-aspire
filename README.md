@@ -47,17 +47,42 @@ builder.Build().Run();
 `WithDeployment` takes an optional second argument: the berthy CLI path, a file name on PATH or a full path
 (`WithDeployment(environment, berthyPath)`). The default is `berthy`.
 
+For a private registry, chain `WithRegistryCredential` on the same `AddBerthyProject` call so the manifest names
+the account and the Berthy secret that holds the password (written as `registries.<host>.username` and
+`password_secret`). The agent needs that secret to pull what Aspire pushed:
+
+```csharp
+builder.AddBerthyProject("sample")
+    .WithDeployment(builder.Configuration["Berthy:Environment"] ?? "dev")
+    .WithRegistryCredential("ghcr.io", "acme", "GHCR_TOKEN");
+```
+
+Store the password with Berthy, bound to that registry host:
+
+```text
+berthy secret set GHCR_TOKEN --registry ghcr.io -e <env>
+```
+
 ## Publish
 
-Run from the AppHost's folder, or pass `--apphost` with the AppHost `.csproj`. The Aspire CLI writes its own
+`-o` is relative to the folder you run `aspire` from. Run from the AppHost's folder (or pass `--apphost` with the
+AppHost `.csproj` and keep `-o` relative to that working folder). The Aspire CLI writes its own
 `aspire.config.json` into the working folder.
 
 ```text
 aspire publish -o .berthy
 ```
 
-Commit the generated files. Write `berthy.<environment>.yml` overlays by hand next to them. The Berthy CLI finds
-`.berthy/berthy.yml` from the repository root when you run it there.
+That writes into `.berthy` next to the AppHost. When the app model has more than one compute environment, the
+manifest goes to a subfolder of that output named after the Berthy project (`AddBerthyProject`'s name), for
+example `.berthy/sample`. Commit the generated files. Write `berthy.<environment>.yml` overlays by hand next to
+`berthy.yml`.
+
+Point Berthy at that folder with `--manifest-dir`, or run Berthy from inside it:
+
+```text
+berthy config validate -e dev --manifest-dir .berthy
+```
 
 ## How the app model maps
 
@@ -66,7 +91,7 @@ Aspire owns the topology (what runs, how it connects). The overlays own everythi
 | Aspire | Berthy |
 | --- | --- |
 | `AddBerthyProject("x")` | `project: x`, one manifest |
-| A resource Aspire builds (project, Dockerfile, `PublishAsStaticWebsite`) | `kind: image` app; `image` is the registry repository with no tag; one role, `web` with an HTTP endpoint, else `worker` |
+| A resource Aspire builds (project, Dockerfile, `PublishAsStaticWebsite`) | `kind: image` app; `image` is the registry repository with no tag; one role, default `web` with an HTTP endpoint, else `worker` |
 | A resource Aspire pulls (`AddMongoDB`, `AddRabbitMQ`, `AddContainer`) | `kind: compose` app with a generated `compose/<app>.yml`; `stateful: true` when it mounts a volume |
 | Secret parameter | Berthy secret, `UPPER_SNAKE` of the parameter name |
 | Generated secret parameter (`GenerateParameterDefault`) | `secrets.<NAME>.generate: {format: alnum}`, so `berthy setup` can create it |
@@ -79,15 +104,21 @@ Aspire owns the topology (what runs, how it connects). The overlays own everythi
 | `WithHttpProbe(ProbeType.Readiness, path)` | role `readiness.path` |
 | Command-line args, container entrypoint | role `command` / `entrypoint`, or the Compose service's |
 
-Left out with a warning: bind mounts (Berthy mounts named volumes only), and variables whose names Berthy refuses
-(only letters, digits and `_`, and nothing that starts with `BERTHY_`).
+`web` and `worker` are the default role names. `PublishAsBerthyApp(role: …)` sets the role name, which changes both
+the manifest key under `roles` and the network alias `<app>-<role>`.
 
-Left out without a warning: references to https endpoints. Nothing on the network serves TLS, so
-`MapEnvironmentAsync` skips those values silently.
+Left out with a warning: bind mounts (the package only maps named volumes), and environment variable names that
+fail the publisher's rule `^[A-Za-z_][A-Za-z0-9_]*$` (letter or `_` first, then letters, digits and `_` only),
+including names that start with `BERTHY_`, which Berthy reserves.
+
+Left out without a warning: a variable whose whole value is a reference to an https endpoint. Nothing on the
+network serves TLS. An https endpoint inside a composed value (a `ReferenceExpression`) is still written as
+`https://host:port`.
 
 Never generated: `protected`, `replicas`, `resources`, `hostnames`, `ingress`, `backups`, `destinations`,
-`alerts`, `probes`, `jobs`, `migrations`, `hooks`. They go in the overlays, or through `ConfigureManifest` and
-`PublishAsBerthyApp(configure: ...)` when every environment shares them.
+`alerts`, `probes`, `jobs`, `migrations`, `hooks`. Put those in the hand-written overlays. `ConfigureManifest` and
+`PublishAsBerthyApp(configure: …)` can change only what the public model exposes, for example `Health`,
+`Readiness`, `Stateful`, `Volumes` and `Command`.
 
 ### Generated-file rules
 
@@ -111,21 +142,25 @@ Every file the publisher writes starts with this marker on line 1:
 Berthy needs each image role to have either `health` in the manifest or a `HEALTHCHECK` in the image. Without one,
 the deploy fails with `role preflight failed`.
 
-The publisher writes no `health`. Images that .NET projects build have no `HEALTHCHECK`. For those, set it in
-`ConfigureManifest`, for example:
+The publisher writes no default `health`; it writes the one you set. Images that .NET projects build have no
+`HEALTHCHECK`. Set health on the existing `AddBerthyProject` registration (do not call it a second time), for
+example on the sample's `web` app and `web` role:
 
 ```csharp
 builder.AddBerthyProject("sample")
+    .WithDeployment(builder.Configuration["Berthy:Environment"] ?? "dev")
     .ConfigureManifest(manifest =>
-    {
-        manifest.Apps["api"].Roles["web"].Health = new() { Uptime = "20s" };
-    });
+        manifest.Apps["web"].Roles["web"].Health = new() { Uptime = "20s" });
 ```
 
-A Dockerfile app can use a `HEALTHCHECK` instruction instead, as the sample's `web` does. `Uptime` needs berthy
-0.9.0 or later. Set exactly one of `Test` and `Uptime`.
+A .NET project app is set the same way, with that app's own name and role name in `Apps[…]` and `Roles[…]`. A
+Dockerfile app can use a `HEALTHCHECK` instruction instead, as the sample's `web` does when you leave `Health`
+unset. `Uptime` needs berthy 0.9.0 or later. Set exactly one of `Test` and `Uptime`.
 
 ## Deploy
+
+Run from the AppHost's folder, as with publish. `-o .berthy` is the same output folder (or `.berthy/<project>` when
+there is more than one compute environment):
 
 ```text
 aspire deploy -o .berthy
@@ -138,8 +173,8 @@ The deploy step builds and pushes each image app, reads each pushed digest from 
 berthy deploy -e <env> --manifest-dir .berthy --version <app>=sha256:<64 hex> …
 ```
 
-with one `--version` per image app that is still an image app with the same repository in the published manifest.
-Compose apps get none. Only Docker has been verified for that digest read; Podman has not.
+with one `--version` per image app the published manifest still has as an image app. Compose apps get none. Only
+Docker has been verified for that digest read; Podman has not.
 
 For an image Aspire built in the same run, that digest is the one just pushed. A pulled, partly local
 multi-platform image can leave a digest the registry does not have: berthy then fails to pull it, and never
@@ -153,12 +188,15 @@ deploys by digest, so the tag only names the push. The builds also wait for `dep
 `aspire do push`, so the same tag rule applies there.
 
 An image app that a manifest callback removed is still pushed but not deployed. A callback that changes an image
-app's `image` stops the deploy. Do not override `image` in overlays of apps Aspire builds: the package reconciles
+app's repository stops the deploy. Another spelling of the same repository, such as `acme/web` for
+`docker.io/acme/web`, passes. Do not override `image` in overlays of apps Aspire builds: the package reconciles
 against the base manifest only, and berthy would then deploy the digest against the overlay's repository.
 
 The overlay `berthy.<env>.yml` must already exist in the output folder. A missing overlay stops the deploy before
-berthy runs. berthy's own stdout and stderr stream into the Aspire step log. berthy's config and token come from
-the environment (`BERTHY_CONFIG`, the token variable the config names). `aspire publish` never runs berthy.
+berthy runs. berthy's own stdout and stderr stream into the Aspire step log. berthy runs with the AppHost's
+environment and finds its config and token as it does on the command line: the default per-user config, or
+`BERTHY_CONFIG`; then the token from the variable the config entry's `token_env` names, or the OS credential
+store. In CI, set `BERTHY_CONFIG` and that token variable. `aspire publish` never runs berthy.
 
 ## Check the committed manifest in CI
 
@@ -190,7 +228,9 @@ canonical hashes so CRLF checkouts do not show false drift. Every generated file
 
 - Deploying a subset of apps, or a dry run, through `aspire deploy`: use the berthy CLI.
 - Runtimes other than Docker and Podman for reading the digest: Aspire 17's push API returns no digest.
-- `aspire destroy`.
+- `aspire destroy`: the package adds publish and deploy steps only. Tear an environment down with Berthy, which
+  asks for confirmation, for example
+  `berthy destroy --project <project> -e <env> --confirm <project>/<env>`.
 - A package-owned drift check: Aspire's experimental one is used instead.
 
 ## Berthy limits
