@@ -111,6 +111,38 @@ public sealed class BerthyRole
 
     /// <summary>The HTTP readiness check Berthy runs for the role when <c>readiness</c> is set.</summary>
     public BerthyReadiness? Readiness { get; set; }
+
+    /// <summary>The health check Berthy gives the role's containers through <c>health</c>; when null, the image's own HEALTHCHECK applies.</summary>
+    public BerthyHealth? Health { get; set; }
+}
+
+/// <summary>
+/// The health check for a Berthy image role. Set exactly one of Test and Uptime; Berthy refuses both or neither.
+/// <see cref="Uptime"/> needs berthy 0.9.0 or later. Durations are written as given, such as <c>20s</c>:
+/// <c>berthy config validate</c> and the agent check them.
+/// </summary>
+public sealed class BerthyHealth
+{
+    /// <summary>The command Docker runs in the container, written to <c>health.test</c>; it starts with <c>CMD</c> or <c>CMD-SHELL</c>, and exit code 0 means healthy.</summary>
+    public List<string>? Test { get; set; }
+
+    /// <summary>How long each Swarm task must stay running before Berthy counts it as ready, written to <c>health.uptime</c>; Berthy then disables Docker's check for the role.</summary>
+    public string? Uptime { get; set; }
+
+    /// <summary>The time between Docker command checks, written to <c>health.interval</c>.</summary>
+    public string? Interval { get; set; }
+
+    /// <summary>The longest one Docker command check may take, written to <c>health.timeout</c>.</summary>
+    public string? Timeout { get; set; }
+
+    /// <summary>The grace time after the container starts, written to <c>health.start_period</c>; Docker ignores failed checks during it.</summary>
+    public string? StartPeriod { get; set; }
+
+    /// <summary>The time between command checks during the start period, written to <c>health.start_interval</c>.</summary>
+    public string? StartInterval { get; set; }
+
+    /// <summary>The failed command checks in a row before Docker marks the container unhealthy, written to <c>health.retries</c>.</summary>
+    public int? Retries { get; set; }
 }
 
 /// <summary>The HTTP readiness check for a Berthy image role.</summary>

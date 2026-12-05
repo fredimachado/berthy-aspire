@@ -66,10 +66,25 @@ public class PublishGoldenTests
         using var model = TestAppModel.Create();
         model.Builder.AddContainerRegistry("registry", "registry.example.com", "acme");
         model.Builder.AddBerthyProject("shop")
-            .ConfigureManifest(manifest => manifest.MinVersion = null)
+            .ConfigureManifest(manifest =>
+            {
+                manifest.MinVersion = null;
+                manifest.Apps["worker"].Roles["jobs"].Health = new() { Uptime = "20s" };
+                manifest.Apps["web"].Roles["web"].Health = new()
+                {
+                    Test = ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"],
+                    Interval = "5s",
+                    Timeout = "3s",
+                    StartPeriod = "10s",
+                    StartInterval = "1s",
+                    Retries = 3,
+                };
+            })
             .WithRegistryCredential("registry.example.com", "acme", "REGISTRY_TOKEN");
         model.Builder.AddDockerfile("worker", model.NewContextDirectory("worker"))
             .PublishAsBerthyApp(role: "jobs", configure: app => app.Stateful = true);
+        model.Builder.AddDockerfile("web", model.NewContextDirectory("web"))
+            .WithHttpEndpoint(targetPort: 80);
 
         await model.RunAsync();
 
