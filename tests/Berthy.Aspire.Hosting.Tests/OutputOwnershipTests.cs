@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using Aspire.Hosting;
 using Microsoft.Extensions.DependencyInjection;
@@ -57,7 +58,7 @@ public sealed class OutputOwnershipTests : IDisposable
     public async Task Files_outside_compose_yml_are_untouched()
     {
         await PublishAsync(CacheAndDb);
-        string[] outside = ["berthy.dev.yml", "notes.txt", "compose/sub/x.yml", "compose/x.yaml"];
+        string[] outside = ["berthy.dev.yml", "notes.txt", "compose/sub/x.yml", "compose/x.yaml", "compose/old.YML"];
         foreach (var file in outside)
         {
             var path = Path.Combine(Output, file);
@@ -97,6 +98,20 @@ public sealed class OutputOwnershipTests : IDisposable
 
         Assert.Equal(target, new FileInfo(link).LinkTarget);
         Assert.Equal(Marked("services: {}\n"), File.ReadAllText(target));
+    }
+
+    [Fact]
+    public async Task A_fifo_named_like_a_stale_file_is_kept()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "The test makes a FIFO with mkfifo, which only the Linux run has.");
+        await PublishAsync(CacheAndDb);
+        var fifo = InCompose("old.yml");
+        await MakeFifoAsync(fifo);
+
+        await PublishWithWatchdogAsync(DbOnly, fifo);
+
+        Assert.True(File.Exists(fifo));
+        Assert.False(File.Exists(InCompose("cache.yml")));
     }
 
     // ---- Refusals -----------------------------------------------------------------------------------------------
@@ -180,6 +195,23 @@ public sealed class OutputOwnershipTests : IDisposable
         Assert.Equal(before, Snapshot(Output));
     }
 
+    [Fact]
+    public async Task A_fifo_at_a_target_path_is_refused()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "The test makes a FIFO with mkfifo, which only the Linux run has.");
+        Directory.CreateDirectory(Path.Combine(Output, BerthyPublisher.ComposeDirectory));
+        var fifo = InCompose("cache.yml");
+        await MakeFifoAsync(fifo);
+
+        var failure = await Assert.ThrowsAsync<DistributedApplicationException>(() => PublishWithWatchdogAsync(CacheAndDb, fifo));
+
+        Assert.Equal(
+            $"{fifo} exists and was not written by Berthy.Aspire.Hosting: move it away or delete it, then publish again.",
+            failure.Message);
+        Assert.True(File.Exists(fifo));
+        Assert.False(File.Exists(Path.Combine(Output, BerthyPublisher.ManifestFileName)));
+    }
+
     // ---- Writes ---------------------------------------------------------------------------------------------------
 
     [Fact]
@@ -221,6 +253,26 @@ public sealed class OutputOwnershipTests : IDisposable
         Assert.Equal(first, Snapshot(Output));
     }
 
+    [Fact]
+    public async Task A_replaced_file_keeps_its_mode()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Windows files have no Unix mode.");
+            return; // Assert.Skip throws, but the platform analyzer needs the return to see the guard.
+        }
+
+        await PublishAsync(DbOnly);
+        var manifest = Path.Combine(Output, BerthyPublisher.ManifestFileName);
+        const UnixFileMode ownerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        File.SetUnixFileMode(manifest, ownerOnly);
+
+        await PublishAsync(CacheAndDb);
+
+        Assert.Equal(ownerOnly, File.GetUnixFileMode(manifest));
+        Assert.Equal((await ExpectedAsync(CacheAndDb))[BerthyPublisher.ManifestFileName], Snapshot(Output)[BerthyPublisher.ManifestFileName]);
+    }
+
     // ---- Fixture --------------------------------------------------------------------------------------------------
 
     private static void CacheAndDb(IDistributedApplicationBuilder builder)
@@ -251,6 +303,59 @@ public sealed class OutputOwnershipTests : IDisposable
         catch (Exception refused) when (refused is IOException or UnauthorizedAccessException)
         {
             Assert.Skip($"This OS refused to create a symbolic link: {refused.Message}");
+        }
+    }
+
+    private static async Task MakeFifoAsync(string path)
+    {
+        var startInfo = new ProcessStartInfo("mkfifo") { UseShellExecute = false, RedirectStandardError = true };
+        startInfo.ArgumentList.Add(path);
+        using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start mkfifo.");
+        var stderr = process.StandardError.ReadToEndAsync();
+        using var watchdog = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+
+        try
+        {
+            await Task.WhenAll(process.WaitForExitAsync(), stderr).WaitAsync(watchdog.Token);
+        }
+        catch (OperationCanceledException) when (watchdog.IsCancellationRequested)
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+            }
+            catch (InvalidOperationException) when (process.HasExited)
+            {
+                // The process exited between HasExited and Kill.
+            }
+            await process.WaitForExitAsync();
+            Assert.Fail("mkfifo exceeded the two-minute watchdog.");
+        }
+
+        Assert.True(process.ExitCode == 0, $"mkfifo exited with code {process.ExitCode}.\n{await stderr}");
+    }
+
+    /// <summary>
+    /// Publishes, failing after two minutes instead of hanging the package: opening a FIFO for reading blocks until
+    /// a writer opens it.
+    /// </summary>
+    private async Task PublishWithWatchdogAsync(Action<IDistributedApplicationBuilder> appModel, string fifo)
+    {
+        var publish = PublishAsync(appModel);
+        try
+        {
+            await publish.WaitAsync(TimeSpan.FromMinutes(2), TestContext.Current.CancellationToken);
+        }
+        catch (TimeoutException)
+        {
+            // Opening the FIFO for writing releases a publish blocked opening it for reading. If the publish is stuck
+            // anywhere else, this open blocks too, so it runs apart from the test.
+            _ = Task.Run(() => new FileStream(fifo, FileMode.Open, FileAccess.Write).Dispose());
+            await Task.WhenAny(publish, Task.Delay(TimeSpan.FromMinutes(2), TestContext.Current.CancellationToken));
+            Assert.Fail($"The publish did not finish within two minutes: it blocked on {fifo}.");
         }
     }
 

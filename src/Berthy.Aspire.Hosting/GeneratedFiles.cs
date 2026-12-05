@@ -22,6 +22,13 @@ internal static class GeneratedFiles
             return false;
         }
 
+        // Never open an entry too short to hold the marker line: a FIFO or a device reports length 0, and opening a
+        // FIFO blocks until something writes to it.
+        if (entry.Length < BerthyPublisher.GeneratedMarker.Length)
+        {
+            return false;
+        }
+
         // ReadLine drops a trailing \r, so a file checked out with CRLF line endings is still recognised.
         using var reader = new StreamReader(path);
         return reader.ReadLine() == BerthyPublisher.GeneratedMarker;
@@ -95,6 +102,13 @@ internal static class GeneratedFiles
         try
         {
             await writer.WriteNewAsync(temp, content, cancellationToken).ConfigureAwait(false);
+
+            // The new file gets the umask's mode; keep the one the user gave the file it replaces (a 0600 berthy.yml).
+            if (!OperatingSystem.IsWindows() && File.Exists(path))
+            {
+                File.SetUnixFileMode(temp, File.GetUnixFileMode(path));
+            }
+
             File.Move(temp, path, overwrite: true);
         }
         catch
