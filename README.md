@@ -20,6 +20,31 @@ aspire publish -o .berthy
 The Berthy CLI finds `.berthy/berthy.yml` from the repository root. Commit the generated files, and write
 `berthy.<environment>.yml` overlays by hand next to them.
 
+## Check the committed manifest in CI
+
+Opt into Aspire's experimental output diffing so CI fails when the AppHost changed but nobody published again:
+
+```csharp
+#pragma warning disable ASPIREPIPELINES005 // output diffing is experimental in Aspire 17
+builder.WithOutputDiffing();          // adds the step publish-and-diff
+#pragma warning restore ASPIREPIPELINES005
+```
+
+```text
+aspire do publish-and-diff -o .berthy --non-interactive
+```
+
+The check regenerates into the folder, then compares the result against the folder as it was before the run, so CI
+checks the committed copy. It needs the same parameters as publish. When anything differs it exits non-zero and lists
+the `Added:`, `Changed:` or `Removed:` paths, for example:
+
+```text
+Pipeline output changed:
+  Changed: berthy.yml
+```
+
+In a Git work tree it compares Git's canonical hashes, so CRLF checkouts do not show false drift.
+
 ## How the app model maps
 
 Aspire owns the topology (what runs, how it connects). The overlays own everything that differs per environment.
