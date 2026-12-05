@@ -49,6 +49,9 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
     private readonly List<string> _warnings = [];
     private readonly PortAllocator _ports = new();
 
+    // Built in full before anything is written, so the preflight can refuse before the first write.
+    private readonly List<(string Path, string Content)> _composeWrites = [];
+
     private CancellationToken Ct => context.CancellationToken;
 
     private sealed record Planned(
@@ -102,7 +105,20 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
         }
 
         var path = Path.Combine(outputDirectory, ManifestFileName);
-        await WriteAsync(path, Header + Yaml.Write(ToYaml(manifest))).ConfigureAwait(false);
+        var manifestContent = Header + Yaml.Write(ToYaml(manifest));
+
+        GeneratedFiles.Preflight(outputDirectory, [.. _composeWrites.Select(write => write.Path), path]);
+        if (_composeWrites.Count > 0)
+        {
+            Directory.CreateDirectory(Path.Combine(outputDirectory, ComposeDirectory));
+        }
+
+        foreach (var (composePath, content) in _composeWrites)
+        {
+            await WriteAsync(composePath, content).ConfigureAwait(false);
+        }
+
+        await WriteAsync(path, manifestContent).ConfigureAwait(false);
 
         foreach (var warning in _warnings)
         {
@@ -173,12 +189,10 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
         }
         else
         {
-            app.File = $"compose/{planned.App}.yml";
+            app.File = $"{ComposeDirectory}/{planned.App}.yml";
             app.Stateful = volumes.Count > 0;
-            var composePath = Path.Combine(outputDirectory, "compose", $"{planned.App}.yml");
-            Directory.CreateDirectory(Path.GetDirectoryName(composePath)!);
             var compose = ComposeFile(planned, app.Env.Names, entrypoint, args, volumes);
-            await WriteAsync(composePath, Header + Yaml.Write(compose)).ConfigureAwait(false);
+            _composeWrites.Add((Path.Combine(outputDirectory, ComposeDirectory, $"{planned.App}.yml"), Header + Yaml.Write(compose)));
         }
 
         foreach (var annotation in resource.Annotations.OfType<BerthyAppAnnotation>())

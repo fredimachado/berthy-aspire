@@ -1,4 +1,5 @@
 using System.Text;
+using Aspire.Hosting;
 
 namespace Berthy.Aspire.Hosting;
 
@@ -12,6 +13,77 @@ internal interface IOutputFileWriter
 /// <summary>The files a publish owns: those whose first line is <see cref="BerthyPublisher.GeneratedMarker"/>.</summary>
 internal static class GeneratedFiles
 {
+    /// <summary>Whether path is a regular file, not a link, whose first line is the marker.</summary>
+    public static bool IsGenerated(string path)
+    {
+        var entry = Find(path);
+        if (entry is null || IsLink(entry) || entry.Attributes.HasFlag(FileAttributes.Directory))
+        {
+            return false;
+        }
+
+        // ReadLine drops a trailing \r, so a file checked out with CRLF line endings is still recognised.
+        using var reader = new StreamReader(path);
+        return reader.ReadLine() == BerthyPublisher.GeneratedMarker;
+    }
+
+    /// <summary>
+    /// Refuses, before anything is written, a <c>compose</c> path that is a link or not a folder, and a target path
+    /// that is not a regular file or that a publish did not write.
+    /// </summary>
+    public static void Preflight(string outputDirectory, IEnumerable<string> targetPaths)
+    {
+        var composeDirectory = Path.Combine(outputDirectory, BerthyPublisher.ComposeDirectory);
+        if (Find(composeDirectory) is { } compose)
+        {
+            if (IsLink(compose))
+            {
+                throw new DistributedApplicationException(
+                    $"{composeDirectory} is a link: Berthy.Aspire.Hosting writes and removes Compose files only in a real folder, not through a link.");
+            }
+
+            if (!compose.Attributes.HasFlag(FileAttributes.Directory))
+            {
+                throw new DistributedApplicationException(
+                    $"{composeDirectory} exists and is not a folder: move it away, then publish again.");
+            }
+        }
+
+        foreach (var path in targetPaths)
+        {
+            if (Find(path) is not { } target)
+            {
+                continue;
+            }
+
+            if (IsLink(target) || target.Attributes.HasFlag(FileAttributes.Directory))
+            {
+                throw new DistributedApplicationException(
+                    $"{path} exists and is not a regular file: move it away, then publish again.");
+            }
+
+            if (!IsGenerated(path))
+            {
+                throw new DistributedApplicationException(
+                    $"{path} exists and was not written by Berthy.Aspire.Hosting: move it away or delete it, then publish again.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// What is at path itself, a file, folder or link, or null when nothing is. A link is described, not followed.
+    /// </summary>
+    private static FileInfo? Find(string path)
+    {
+        // FileSystemInfo.Attributes is -1 when nothing exists at the path, and it describes a link, not its target.
+        var entry = new FileInfo(path);
+        return (int)entry.Attributes == -1 ? null : entry;
+    }
+
+    // Any reparse point counts as a link, a junction included, whether or not LinkTarget reports a target for it.
+    private static bool IsLink(FileSystemInfo entry) =>
+        entry.LinkTarget is not null || entry.Attributes.HasFlag(FileAttributes.ReparsePoint);
+
     /// <summary>
     /// Writes content to a temporary sibling of path, then moves it over path, so a failed write leaves the previous
     /// file as it was.
