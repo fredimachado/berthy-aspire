@@ -74,16 +74,12 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
         var projectName = project.Name.ToLowerInvariant();
         RequireIdentifier(projectName, "project name");
 
-        foreach (var resource in context.Model.GetComputeResources())
+        foreach (var resource in project.Members(context.Model))
         {
-            var target = resource.GetComputeEnvironment();
-            if (target is null || ReferenceEquals(target, project))
-            {
-                Plan(resource);
-            }
+            Plan(resource);
         }
 
-        var outputDirectory = OutputDirectory();
+        var outputDirectory = project.ManifestDirectory(context);
         Directory.CreateDirectory(outputDirectory);
 
         var manifest = new BerthyManifest { Project = projectName, MinVersion = "1.0.0" };
@@ -123,6 +119,7 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
         }
 
         await WriteAsync(path, manifestContent).ConfigureAwait(false);
+        project.PublishedManifest = manifest;
 
         // After the writes, so a publish that stops part-way leaves only extra stale files, and the next one converges.
         RemoveStaleComposeFiles(outputDirectory);
@@ -134,14 +131,6 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
 
         context.ReportingStep.Log(LogLevel.Information, $"Wrote {path} with {manifest.Apps.Count} apps.");
         context.Summary.Add("Berthy manifest", path);
-    }
-
-    private string OutputDirectory()
-    {
-        var output = context.Services.GetRequiredService<IPipelineOutputService>();
-        return context.Model.Resources.OfType<IComputeEnvironmentResource>().Count() > 1
-            ? output.GetOutputDirectory(project)
-            : output.GetOutputDirectory();
     }
 
     private void Plan(IResource resource)
@@ -183,7 +172,8 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
 
         if (isImage)
         {
-            app.Image = await ImageRepositoryAsync(resource).ConfigureAwait(false);
+            var image = await BerthyProjectModel.RemoteImageAsync(resource, context.ExecutionContext, Ct).ConfigureAwait(false);
+            app.Image = image.Repository;
             var role = new BerthyRole
             {
                 Port = PrimaryPort(planned),
@@ -463,38 +453,6 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
     }
 
     // ---- Images, ports, volumes, probes ------------------------------------------------------------------------
-
-    private async Task<string> ImageRepositoryAsync(IResource resource)
-    {
-        string? full;
-        try
-        {
-            IValueProvider reference = new ContainerImageReference(resource);
-            full = await reference.GetValueAsync(new ValueProviderContext { ExecutionContext = context.ExecutionContext }, Ct)
-                .ConfigureAwait(false);
-        }
-        catch (InvalidOperationException ex)
-        {
-            throw new DistributedApplicationException(
-                $"Berthy pulls the image of {resource.Name} from a registry, and the app model names none: add one with AddContainerRegistry.", ex);
-        }
-
-        if (string.IsNullOrEmpty(full) || !full.Contains('/', StringComparison.Ordinal))
-        {
-            throw new DistributedApplicationException(
-                $"Berthy pulls the image of {resource.Name} from a registry, and the app model names none: add one with AddContainerRegistry.");
-        }
-
-        // Berthy takes the repository only; the version is chosen at deploy time.
-        var at = full.IndexOf('@', StringComparison.Ordinal);
-        if (at >= 0)
-        {
-            full = full[..at];
-        }
-
-        var colon = full.LastIndexOf(':');
-        return colon > full.LastIndexOf('/') ? full[..colon] : full;
-    }
 
     private static int? PrimaryPort(Planned planned)
     {

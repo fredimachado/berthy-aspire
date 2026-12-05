@@ -37,6 +37,10 @@ public sealed class BerthyProjectResource : Resource, IComputeEnvironmentResourc
     /// <summary>Callbacks that change the generated manifest before it is written.</summary>
     internal List<Action<BerthyManifest>> ManifestCallbacks { get; } = [];
 
+    // The manifest the publish step wrote in this pipeline run, after every callback. Written once by the publish step
+    // (one writer); read by the deploy step, which depends on publish, so it runs after the write.
+    internal BerthyManifest? PublishedManifest { get; set; }
+
     /// <summary>Returns the host name Berthy gives the endpoint's resource on the environment network.</summary>
     /// <param name="endpointReference">The endpoint whose resource supplies the host name.</param>
     public ReferenceExpression GetHostAddressExpression(EndpointReference endpointReference)
