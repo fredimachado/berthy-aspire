@@ -107,9 +107,9 @@ Aspire owns the topology (what runs, how it connects). The overlays own everythi
 `web` and `worker` are the default role names. `PublishAsBerthyApp(role: …)` sets the role name, which changes both
 the manifest key under `roles` and the network alias `<app>-<role>`.
 
-Left out with a warning: bind mounts (the package only maps named volumes), and environment variable names that
-fail the publisher's rule `^[A-Za-z_][A-Za-z0-9_]*$` (letter or `_` first, then letters, digits and `_` only),
-including names that start with `BERTHY_`, which Berthy reserves.
+Left out with a warning: bind mounts and anonymous volumes (the package maps named volumes only), and environment
+variable names that fail the publisher's rule `^[A-Za-z_][A-Za-z0-9_]*$` (letter or `_` first, then letters, digits
+and `_` only), and names that start with `BERTHY_`, which Berthy reserves.
 
 Left out without a warning: a variable whose whole value is a reference to an https endpoint. Nothing on the
 network serves TLS. An https endpoint inside a composed value (a `ReferenceExpression`) is still written as
@@ -229,8 +229,10 @@ canonical hashes so CRLF checkouts do not show false drift. Every generated file
 - Deploying a subset of apps, or a dry run, through `aspire deploy`: use the berthy CLI.
 - Runtimes other than Docker and Podman for reading the digest: Aspire 17's push API returns no digest.
 - `aspire destroy`: the package adds publish and deploy steps only. Tear an environment down with Berthy, which
-  asks for confirmation, for example
-  `berthy destroy --project <project> -e <env> --confirm <project>/<env>`.
+  asks for confirmation. When a stateful app is among them (as the sample's `db` is), pass `--allow-recreate`,
+  for example
+  `berthy destroy --project <project> -e <env> --confirm <project>/<env> --allow-recreate --dry-run` then the same
+  without `--dry-run`.
 - A package-owned drift check: Aspire's experimental one is used instead.
 
 ## Berthy limits
