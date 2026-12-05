@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 
@@ -5,6 +6,38 @@ using System.Text.Json;
 // then exits with the code in <manifest-dir>/fake-berthy-exit, or 0 when that file is absent. DeployStepTests reads
 // both files. BerthyProcessTests select a misbehaviour with <manifest-dir>/fake-berthy-mode:
 //   flood       write 2 MiB to stdout, more than a pipe holds, before exiting
+//   descendant  leave behind a copy of itself that holds stdout and keeps writing to it, then exit. The copy is a
+//               grandchild whose parent has already exited, so killing this process's tree cannot reach it.
+switch (args)
+{
+    case ["--intermediate", var launcher]:
+        // Standard streams that are not redirected are inherited, on Windows as on Linux.
+        using (var descendant = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--descendant") { UseShellExecute = false })!)
+        {
+            Console.WriteLine($"fake berthy: descendant {descendant.Id} launcher {launcher}");
+        }
+
+        return 0;
+    case ["--descendant"]:
+        // Writes to the inherited stdout until the test kills it, or 10 minutes pass.
+        var deadline = DateTime.UtcNow.AddMinutes(10);
+        while (DateTime.UtcNow < deadline)
+        {
+            try
+            {
+                Console.WriteLine("fake berthy descendant: still writing");
+            }
+            catch (IOException)
+            {
+                return 0;
+            }
+
+            Thread.Sleep(100);
+        }
+
+        return 0;
+}
+
 var index = Array.IndexOf(args, "--manifest-dir");
 if (index < 0 || index + 1 >= args.Length)
 {
@@ -36,6 +69,16 @@ switch (File.Exists(modeFile) ? File.ReadAllText(modeFile).Trim() : "")
         }
 
         break;
+    case "descendant":
+        var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
+        start.ArgumentList.Add("--intermediate");
+        start.ArgumentList.Add(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+        using (var intermediate = Process.Start(start)!)
+        {
+            intermediate.WaitForExit();
+        }
+
+        return 0;
 }
 
 var exitFile = Path.Combine(directory, "fake-berthy-exit");

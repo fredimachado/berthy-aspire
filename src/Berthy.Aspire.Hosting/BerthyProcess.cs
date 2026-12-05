@@ -63,25 +63,34 @@ internal static class BerthyProcess
         try
         {
             await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+
+            // A descendant the child left behind can hold the pipes open after the exit: the drain still ends on cancellation.
+            await Task.WhenAll(readStdout, readStderr).WaitAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            try
+            if (!process.HasExited)
             {
-                process.Kill(entireProcessTree: true);
-            }
-            catch (InvalidOperationException) when (process.HasExited)
-            {
-                // It exited between the cancellation and the kill.
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (InvalidOperationException) when (process.HasExited)
+                {
+                    // It exited between the check and the kill.
+                }
+
+                // Wait for the exit, so no caller deletes a folder the child still uses.
+                await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
             }
 
-            // Wait for the exit, so no caller deletes a folder the child still uses.
-            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-            await Task.WhenAll(readStdout, readStderr).ConfigureAwait(false);
+            // No wait for the pipes: a descendant may hold them open. The pumps stop delivering and end on their own.
+            output.Detach();
+            Observe(readStdout);
+            Observe(readStderr);
             throw;
         }
 
-        await Task.WhenAll(readStdout, readStderr).ConfigureAwait(false);
         if (output.SinkFailure is { } failure)
         {
             ExceptionDispatchInfo.Throw(failure);
@@ -89,6 +98,11 @@ internal static class BerthyProcess
 
         return process.ExitCode;
     }
+
+    // A pump that failed before the cancellation is never awaited; reading its exception keeps it from going unobserved.
+    private static void Observe(Task pump) =>
+        _ = pump.ContinueWith(static task => _ = task.Exception, CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
     /// <summary>
     /// Hands the lines of both streams to their sinks, one at a time. A sink that throws stops the delivery, not the
@@ -99,6 +113,7 @@ internal static class BerthyProcess
     {
         private readonly Lock _gate = new();
         private Exception? _sinkFailure;
+        private bool _detached;
 
         public Exception? SinkFailure
         {
@@ -111,11 +126,42 @@ internal static class BerthyProcess
             }
         }
 
+        /// <summary>
+        /// Stops the delivery for good. After a cancellation a pump may go on reading a pipe that a descendant holds
+        /// open past the runner's return. Process.Dispose leaves the streams it handed out open, so the read ends at
+        /// the pipe's end of file; a read that fails after this call ends the pump quietly. No line is delivered.
+        /// </summary>
+        public void Detach()
+        {
+            lock (_gate)
+            {
+                _detached = true;
+            }
+        }
+
         public async Task PumpAsync(StreamReader reader, Action<string> sink)
         {
-            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+            try
             {
-                Deliver(sink, line);
+                while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+                {
+                    Deliver(sink, line);
+                }
+            }
+            catch (Exception) when (IsDetached)
+            {
+                // The runner has returned after a cancellation, and nothing reads this result.
+            }
+        }
+
+        private bool IsDetached
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _detached;
+                }
             }
         }
 
@@ -123,7 +169,7 @@ internal static class BerthyProcess
         {
             lock (_gate)
             {
-                if (_sinkFailure is not null)
+                if (_detached || _sinkFailure is not null)
                 {
                     return;
                 }
