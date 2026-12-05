@@ -10,7 +10,7 @@ public sealed class BerthyManifest
     /// <summary>The manifest's <c>project</c> name, which prefixes service names and the default Compose project names. An app's <c>project_name</c> overrides its Compose project name.</summary>
     public required string Project { get; set; }
 
-    /// <summary>The oldest Berthy release the manifest needs, such as <c>1.0.0</c>.</summary>
+    /// <summary>The oldest Berthy release the manifest needs, such as <c>1.0.1</c>.</summary>
     public string? MinVersion { get; set; }
 
     /// <summary>Credentials under <c>registries</c>, keyed by registry host.</summary>

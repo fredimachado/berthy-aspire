@@ -10,7 +10,7 @@ Publishes an Aspire app model as a Berthy manifest and deploys it with the berth
 dotnet add package Berthy.Aspire.Hosting
 ```
 
-Needs Aspire 17 and Berthy 1.0.0.
+Needs Aspire 17 and Berthy 1.0.1.
 
 ## Use
 
@@ -107,9 +107,10 @@ Aspire owns the topology (what runs, how it connects). The overlays own everythi
 `web` and `worker` are the default role names. `PublishAsBerthyApp(role: …)` sets the role name, which changes both
 the manifest key under `roles` and the network alias `<app>-<role>`.
 
-Left out with a warning: bind mounts and anonymous volumes (the package maps named volumes only), and environment
-variable names that fail the publisher's rule `^[A-Za-z_][A-Za-z0-9_]*$` (letter or `_` first, then letters, digits
-and `_` only), and names that start with `BERTHY_`, which Berthy reserves.
+Left out with a warning: bind mounts and anonymous volumes (the package maps named volumes only), and names that
+start with `BERTHY_`, which Berthy reserves. So are variable names that fail Berthy's rule for the app kind: an
+image app's names must match `^[A-Za-z_][A-Za-z0-9_.-]*$`, and a Compose app's must match
+`^[A-Za-z_][A-Za-z0-9_]*$`, because its Compose file reads each name as `${NAME}`.
 
 Left out without a warning: a variable whose whole value is a reference to an https endpoint. Nothing on the
 network serves TLS. An https endpoint inside a composed value (a `ReferenceExpression`) is still written as
@@ -238,8 +239,10 @@ canonical hashes so CRLF checkouts do not show false drift. Every generated file
 
 ## Berthy limits
 
-- Variable names: Aspire's service discovery variables carry resource names with hyphens
-  (`services__productdetails-api__http__0`). Berthy refuses `-` in a variable name, so the package leaves them out.
+- Variable names: since Berthy 1.0.1 an image app keeps Aspire's service discovery variables
+  (`services__productdetails-api__http__0`) and dotted names. A Compose app (a resource Aspire pulls) still cannot
+  have them, so the package leaves them out of it. Aspire also writes the same endpoint as
+  `PRODUCTDETAILS_API_HTTP`, which a Compose app does get.
 - One-shot tasks: a container that runs and exits does not fit an image app's role, which must keep running. Put
   one-shots in Compose, or as Berthy migrations or hooks.
 - Optional secrets: an `AsOptional()` secret parameter must still be set before Berthy deploys.

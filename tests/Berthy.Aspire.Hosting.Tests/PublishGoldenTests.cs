@@ -1,5 +1,6 @@
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
+using Microsoft.Extensions.Logging;
 
 namespace Berthy.Aspire.Hosting.Tests;
 
@@ -45,18 +46,69 @@ public class PublishGoldenTests
         using var model = TestAppModel.Create();
         model.Builder.AddContainerRegistry("registry", "registry.example.com", "acme");
         model.Builder.AddBerthyProject("shop");
+        var stepLog = RecordingActivityReporter.Install(model.Builder.Services);
         var context = model.NewContextDirectory("api");
         var api = model.Builder.AddDockerfile("api", context)
             .WithHttpEndpoint(targetPort: 8080)
             .WithHttpsEndpoint(targetPort: 8443)
             .WithBindMount(context, "/app/config")
-            .WithEnvironment("my-var", "ignored")
+            .WithEnvironment("my:var", "ignored")
+            .WithEnvironment("NEWLINE\n", "ignored")
             .WithEnvironment("BERTHY_X", "ignored");
         api.WithEnvironment("HTTPS_URL", api.GetEndpoint("https"));
 
         await model.RunAsync();
 
+        var warnings = stepLog.Where(entry => entry.Level == LogLevel.Warning).Select(entry => entry.Message).ToArray();
+        Assert.Contains(
+            "api: left out my:var: a Berthy variable name starts with a letter or '_' and has only letters, digits, '_', '-' and '.'.",
+            warnings);
+        Assert.Contains(
+            "api: left out NEWLINE\n: a Berthy variable name starts with a letter or '_' and has only letters, digits, '_', '-' and '.'.",
+            warnings);
+
         Golden.AssertMatches(nameof(LeftOutValues), model.OutputDirectory);
+        BerthyCli.AssertValid(model.OutputDirectory);
+    }
+
+    [Fact]
+    public async Task HyphenAndDotVariableNames()
+    {
+        using var model = TestAppModel.Create();
+        model.Builder.AddContainerRegistry("registry", "registry.example.com", "acme");
+        model.Builder.AddBerthyProject("shop");
+        var stepLog = RecordingActivityReporter.Install(model.Builder.Services);
+
+        var productApi = model.Builder.AddDockerfile("product-api", model.NewContextDirectory("product-api"))
+            .WithHttpEndpoint(targetPort: 8080);
+        var signingKey = model.Builder.AddParameter("signing-key",
+            new GenerateParameterDefault { MinLength = 32, Special = false }, secret: true);
+        model.Builder.AddDockerfile("web", model.NewContextDirectory("web"))
+            .WithHttpEndpoint(targetPort: 8080)
+            .WithReference(productApi.GetEndpoint("http"))
+            .WithEnvironment("discovery.type", "single-node")
+            .WithEnvironment("signing-key", signingKey)
+            .WithEnvironment("db-url", ReferenceExpression.Create($"postgres://app:{signingKey}@db/app"));
+        model.Builder.AddContainer("cache", "redis", "7-alpine")
+            .WithReference(productApi.GetEndpoint("http"));
+
+        await model.RunAsync();
+
+        var manifest = File.ReadAllText(Path.Combine(model.OutputDirectory, "berthy.yml"));
+        Assert.Contains("services__product-api__http__0:", manifest, StringComparison.Ordinal);
+        Assert.Contains("discovery.type:", manifest, StringComparison.Ordinal);
+        Assert.Contains("- signing-key: SIGNING_KEY", manifest, StringComparison.Ordinal);
+
+        var warnings = stepLog.Where(entry => entry.Level == LogLevel.Warning).Select(entry => entry.Message).ToArray();
+        Assert.DoesNotContain(warnings, warning => warning.StartsWith("web:", StringComparison.Ordinal));
+        Assert.Contains(
+            "cache: left out services__product-api__http__0: a Compose app's variable name starts with a letter or '_' and has only letters, digits and '_', because its Compose file reads it as ${NAME}.",
+            warnings);
+
+        var compose = File.ReadAllText(Path.Combine(model.OutputDirectory, "compose", "cache.yml"));
+        Assert.DoesNotContain("services__product-api", compose, StringComparison.Ordinal);
+
+        Golden.AssertMatches(nameof(HyphenAndDotVariableNames), model.OutputDirectory);
         BerthyCli.AssertValid(model.OutputDirectory);
     }
 

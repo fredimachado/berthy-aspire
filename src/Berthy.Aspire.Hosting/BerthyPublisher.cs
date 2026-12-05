@@ -82,7 +82,7 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
         var outputDirectory = project.ManifestDirectory(context);
         Directory.CreateDirectory(outputDirectory);
 
-        var manifest = new BerthyManifest { Project = projectName, MinVersion = "1.0.0" };
+        var manifest = new BerthyManifest { Project = projectName, MinVersion = "1.0.1" };
         foreach (var planned in _planned.Values.OrderBy(p => p.App, StringComparer.Ordinal))
         {
             manifest.Apps[planned.App] = await BuildAppAsync(planned, outputDirectory).ConfigureAwait(false);
@@ -156,7 +156,7 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
         var isImage = BerthyNaming.IsImageApp(resource);
         var app = new BerthyApp { Kind = isImage ? BerthyAppKind.Image : BerthyAppKind.Compose };
 
-        await MapEnvironmentAsync(planned, app.Env).ConfigureAwait(false);
+        await MapEnvironmentAsync(planned, app.Env, isImage).ConfigureAwait(false);
 
         foreach (var wait in resource.Annotations.OfType<WaitAnnotation>())
         {
@@ -205,7 +205,7 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
 
     // ---- Environment and values ------------------------------------------------------------------------------
 
-    private async Task MapEnvironmentAsync(Planned planned, BerthyEnv env)
+    private async Task MapEnvironmentAsync(Planned planned, BerthyEnv env, bool isImage)
     {
         var resource = planned.Resource;
         var variables = new Dictionary<string, object>(StringComparer.Ordinal);
@@ -227,9 +227,11 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
                 continue;
             }
 
-            if (!EnvName().IsMatch(name))
+            if (!(isImage ? ImageVarName() : EnvName()).IsMatch(name))
             {
-                Warn($"{planned.App}: left out {name}: a Berthy variable name has only letters, digits and '_'.");
+                Warn(isImage
+                    ? $"{planned.App}: left out {name}: a Berthy variable name starts with a letter or '_' and has only letters, digits, '_', '-' and '.'."
+                    : $"{planned.App}: left out {name}: a Compose app's variable name starts with a letter or '_' and has only letters, digits and '_', because its Compose file reads it as ${{NAME}}.");
                 continue;
             }
 
@@ -731,8 +733,14 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
     [GeneratedRegex(@"^[a-z0-9][a-z0-9_-]{0,62}$")]
     private static partial Regex Identifier();
 
-    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*$")]
+    // Berthy's envName (internal/manifest/manifest.go): Compose app variables and secret names.
+    // Go's $ is absolute, so use \z to also reject a trailing newline in .NET.
+    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*\z")]
     private static partial Regex EnvName();
+
+    // Berthy 1.0.1's imageVarName, which also admits the hyphens in Aspire's service discovery names.
+    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_.-]*\z")]
+    private static partial Regex ImageVarName();
 
     [GeneratedRegex(@"^.+-[0-9a-f]{10}-(?<rest>.+)$")]
     private static partial Regex GeneratedVolumeName();
