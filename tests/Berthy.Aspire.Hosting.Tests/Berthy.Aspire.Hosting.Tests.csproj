@@ -4,7 +4,7 @@
     <IsPackable>false</IsPackable>
     <!-- Golden fixture lookup uses the real source path. -->
     <DeterministicSourcePaths>false</DeterministicSourcePaths>
-    <NoWarn>$(NoWarn);ASPIRECOMPUTE003</NoWarn>
+    <NoWarn>$(NoWarn);ASPIRECOMPUTE003;ASPIREPIPELINES003;ASPIRECONTAINERRUNTIME001</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -12,6 +12,7 @@
     <PackageReference Include="xunit.v3" Version="3.2.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />
     <ProjectReference Include="../../src/Berthy.Aspire.Hosting/Berthy.Aspire.Hosting.csproj" />
+    <ProjectReference Include="../FakeBerthy/FakeBerthy.csproj" />
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>

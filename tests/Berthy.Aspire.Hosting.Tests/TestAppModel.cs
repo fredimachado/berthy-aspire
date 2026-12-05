@@ -76,13 +76,17 @@ internal sealed class TestAppModel : IDisposable
         return context.FullName;
     }
 
-    public async Task RunAsync()
+    public Task RunAsync() => RunCancellableAsync(TestContext.Current.CancellationToken);
+
+    // Not an overload of RunAsync: xUnit1051 would then ask every RunAsync() caller for a token.
+    /// <summary>Runs the pipeline; cancelling <paramref name="cancellationToken"/> stops the app and its steps.</summary>
+    public async Task RunCancellableAsync(CancellationToken cancellationToken)
     {
         await using var app = Builder.Build();
         var pipeline = app.Services.GetServices<IHostedService>().OfType<BackgroundService>()
             .Single(service => service.GetType().FullName == "Aspire.Hosting.Publishing.PipelineExecutor");
 
-        await app.RunAsync(TestContext.Current.CancellationToken);
+        await app.RunAsync(cancellationToken);
         try
         {
             await (pipeline.ExecuteTask ?? throw new InvalidOperationException("Aspire did not start the publish pipeline."));
