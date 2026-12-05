@@ -107,10 +107,10 @@ Aspire owns the topology (what runs, how it connects). The overlays own everythi
 `web` and `worker` are the default role names. `PublishAsBerthyApp(role: …)` sets the role name, which changes both
 the manifest key under `roles` and the network alias `<app>-<role>`.
 
-Left out with a warning: bind mounts and anonymous volumes (the package maps named volumes only), and environment
-variable names that fail Berthy's rule for the app kind — an image app's names must match
-`^[A-Za-z_][A-Za-z0-9_.-]*$`, a Compose app's names must match `^[A-Za-z_][A-Za-z0-9_]*$` because its Compose file
-reads each as `${NAME}` — and names that start with `BERTHY_`, which Berthy reserves.
+Left out with a warning: bind mounts and anonymous volumes (the package maps named volumes only), and names that
+start with `BERTHY_`, which Berthy reserves. So are variable names that fail Berthy's rule for the app kind: an
+image app's names must match `^[A-Za-z_][A-Za-z0-9_.-]*$`, and a Compose app's must match
+`^[A-Za-z_][A-Za-z0-9_]*$`, because its Compose file reads each name as `${NAME}`.
 
 Left out without a warning: a variable whose whole value is a reference to an https endpoint. Nothing on the
 network serves TLS. An https endpoint inside a composed value (a `ReferenceExpression`) is still written as
