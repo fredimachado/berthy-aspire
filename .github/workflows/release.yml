@@ -1,0 +1,64 @@
+name: Release
+
+# Push a tag such as v0.1.0 or v0.2.0-preview.1 to build, test, pack and push that version to nuget.org.
+# nuget.org needs a trusted publishing policy for this repository and workflow file (release.yml),
+# and the repository secret NUGET_USER set to the nuget.org profile name (not the email address).
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  BERTHY_VERSION: v1.0.1
+  DOTNET_NOLOGO: "true"
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # lets NuGet/login exchange a GitHub OIDC token for a short-lived nuget.org API key
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+          global-json-file: global.json
+      - name: Read the version from the tag
+        id: version
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME is not v<major>.<minor>.<patch>[-<prerelease>]"
+            exit 1
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+      - name: Install berthy ${{ env.BERTHY_VERSION }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$(mktemp -d "$RUNNER_TEMP/berthy.XXXXXX")"
+          gh release download "$BERTHY_VERSION" -R fredimachado/berthy -p berthy-linux-amd64 -p checksums.txt
+          sha256sum --check --ignore-missing checksums.txt
+          mv berthy-linux-amd64 berthy
+          chmod +x berthy
+          printf '%s\n' "$PWD" >> "$GITHUB_PATH"
+      - run: dotnet build -c Release -p:ContinuousIntegrationBuild=true -p:Version=${{ steps.version.outputs.value }}
+      - run: dotnet test -c Release --no-build
+      - run: dotnet pack src/Berthy.Aspire.Hosting -c Release --no-build -o artifacts -p:Version=${{ steps.version.outputs.value }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nupkg
+          path: artifacts/*
+      - name: NuGet login (OIDC to a short-lived API key)
+        uses: NuGet/login@v1
+        id: login
+        with:
+          user: ${{ secrets.NUGET_USER }}
+      # Pushes the .snupkg next to each .nupkg too. --skip-duplicate makes a re-run of the same tag harmless.
+      - run: dotnet nuget push "artifacts/*.nupkg" --api-key "${{ steps.login.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate
