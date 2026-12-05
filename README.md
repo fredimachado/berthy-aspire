@@ -60,7 +60,7 @@ builder.AddBerthyProject("sample")
 Store the password with Berthy, bound to that registry host:
 
 ```text
-berthy secret set GHCR_TOKEN --registry ghcr.io -e <env>
+berthy secret set GHCR_TOKEN --registry ghcr.io --project sample -e <env>
 ```
 
 ## Publish
