@@ -252,6 +252,9 @@ canonical hashes so CRLF checkouts do not show false drift. Every generated file
 ## Versioning
 
 This package is `0.x` while the Aspire pipeline APIs it uses are experimental. `VersionPrefix` is `0.1.0` in the
-csproj. CI packs `0.1.0-ci.<run>` and uploads the nupkg as an artifact. Cutting a release means setting the
-version, `dotnet pack -c Release`, and `dotnet nuget push` by the maintainer. Publishing to nuget.org is not
-automated.
+csproj. CI packs `0.1.0-ci.<run>` and uploads the nupkg as an artifact.
+
+To release, push a tag `v<version>`, for example `v0.1.0` or `v0.2.0-preview.1`. The Release workflow builds,
+tests and packs that version, then pushes the package and its symbols to nuget.org through trusted publishing,
+with no stored API key. The tag sets the package version; keep `VersionPrefix` ahead of the last release so CI
+builds sort after it.
