@@ -15,7 +15,7 @@ namespace Berthy.Aspire.Hosting.Tests;
 /// </summary>
 public sealed class DeployStepTests : IDisposable
 {
-    private static readonly string FakeBerthyPath =
+    internal static readonly string FakeBerthyPath =
         Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "FakeBerthy.exe" : "FakeBerthy");
 
     private readonly List<TestAppModel> _models = [];

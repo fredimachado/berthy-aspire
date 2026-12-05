@@ -44,6 +44,7 @@ internal static class BerthyProcess
         }
 
         using var process = new Process { StartInfo = startInfo };
+        cancellationToken.ThrowIfCancellationRequested();
         try
         {
             process.Start();
