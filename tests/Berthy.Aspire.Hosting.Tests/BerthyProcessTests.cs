@@ -8,6 +8,7 @@ namespace Berthy.Aspire.Hosting.Tests;
 public sealed partial class BerthyProcessTests : IDisposable
 {
     private static readonly TimeSpan Watchdog = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan DescendantExitWait = TimeSpan.FromSeconds(30);
 
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("berthy-aspire-process-");
     private Process? _descendant;
@@ -17,25 +18,41 @@ public sealed partial class BerthyProcessTests : IDisposable
     private string CallPath => Path.Combine(_directory.FullName, "fake-berthy.json");
 
     // Every child has exited before the folder goes: the runner waits for FakeBerthy, and the descendant test kills
-    // and waits for its descendant.
+    // and waits for its descendant. That wait is bounded: on Linux .NET polls a pid that is not its child, and a killed
+    // orphan that nobody reaps (a container whose PID 1 does not reap) stays a zombie and counts as running.
     public void Dispose()
     {
+        var descendantGone = true;
         if (_descendant is { } descendant)
         {
             try
             {
-                descendant.Kill();
-            }
-            catch (InvalidOperationException) when (descendant.HasExited)
-            {
-                // It ended on its own.
-            }
+                try
+                {
+                    descendant.Kill();
+                }
+                catch (InvalidOperationException) when (descendant.HasExited)
+                {
+                    // It ended on its own.
+                }
 
-            descendant.WaitForExit();
-            descendant.Dispose();
+                descendantGone = descendant.WaitForExit(DescendantExitWait);
+            }
+            finally
+            {
+                descendant.Dispose();
+            }
         }
 
-        _directory.Delete(recursive: true);
+        try
+        {
+            _directory.Delete(recursive: true);
+        }
+        catch (Exception exception) when (!descendantGone && exception is IOException or UnauthorizedAccessException)
+        {
+            // The descendant was killed but not seen to exit, so it may still hold the folder. Leave it rather than
+            // fail a test whose result is already decided.
+        }
     }
 
     [Fact]
