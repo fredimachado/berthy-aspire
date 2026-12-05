@@ -8,6 +8,7 @@ using System.Text.Json;
 //   flood       write 2 MiB to stdout, more than a pipe holds, before exiting
 //   descendant  leave behind a copy of itself that holds stdout and keeps writing to it, then exit. The copy is a
 //               grandchild whose parent has already exited, so killing this process's tree cannot reach it.
+// Called as "image inspect …", it stands in for the docker CLI instead; see that case below.
 switch (args)
 {
     case ["--intermediate", var launcher]:
@@ -18,6 +19,14 @@ switch (args)
         }
 
         return 0;
+    case ["image", "inspect", ..]:
+        // Stands in for docker image inspect. A test runs a copy of this program from a folder of its own, which holds
+        // what to print and the exit code, and receives the arguments in fake-cli.json.
+        var cliFolder = Path.GetDirectoryName(Environment.ProcessPath)!;
+        File.WriteAllText(Path.Combine(cliFolder, "fake-cli.json"), JsonSerializer.Serialize(args));
+        Console.Write(File.ReadAllText(Path.Combine(cliFolder, "fake-cli-stdout")));
+        var cliExit = Path.Combine(cliFolder, "fake-cli-exit");
+        return File.Exists(cliExit) ? int.Parse(File.ReadAllText(cliExit).Trim(), CultureInfo.InvariantCulture) : 0;
     case ["--descendant"]:
         // Writes to the inherited stdout until the test kills it, or 10 minutes pass.
         var deadline = DateTime.UtcNow.AddMinutes(10);
