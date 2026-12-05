@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/Berthy.Aspire.Hosting/Berthy.Aspire.Hosting.csproj" />
+  <Project Path="tests/Berthy.Aspire.Hosting.Tests/Berthy.Aspire.Hosting.Tests.csproj" />
+</Solution>
