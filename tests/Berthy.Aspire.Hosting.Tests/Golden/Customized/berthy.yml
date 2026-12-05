@@ -1,0 +1,15 @@
+# Generated from the Aspire app model by Berthy.Aspire.Hosting. Do not edit: publish again instead.
+# Settings that differ per environment (protected, replicas, hostnames, ingress, backups, alerts)
+# belong in berthy.<environment>.yml next to this file.
+project: shop
+registries:
+  registry.example.com:
+    username: acme
+    password_secret: REGISTRY_TOKEN
+apps:
+  worker:
+    kind: image
+    image: registry.example.com/acme/worker
+    stateful: true
+    roles:
+      jobs: {}
