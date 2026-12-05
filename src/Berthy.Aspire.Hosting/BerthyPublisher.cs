@@ -22,10 +22,16 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
 {
     public const string ManifestFileName = "berthy.yml";
 
+    // Line 1 of every file the publisher writes. Never change it: it is how a later publish recognises its own files.
+    internal const string GeneratedMarker =
+        "# Generated from the Aspire app model by Berthy.Aspire.Hosting. Do not edit: publish again instead.";
+
     private const string Header =
-        "# Generated from the Aspire app model by Berthy.Aspire.Hosting. Do not edit: publish again instead.\n" +
+        GeneratedMarker + "\n" +
         "# Settings that differ per environment (protected, replicas, hostnames, ingress, backups, alerts)\n" +
         "# belong in berthy.<environment>.yml next to this file.\n";
+
+    internal const string ComposeDirectory = "compose";
 
     // By name, as Aspire's own publishers do: an endpoint can point at another instance of the same resource.
     private readonly Dictionary<IResource, Planned> _planned = new(ByName.Instance);
@@ -42,6 +48,12 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
     private readonly SortedDictionary<string, BerthySecret> _generated = new(StringComparer.Ordinal);
     private readonly List<string> _warnings = [];
     private readonly PortAllocator _ports = new();
+
+    // Built in full before anything is written, so the preflight can refuse before the first write.
+    private readonly List<(string Path, string Content)> _composeWrites = [];
+
+    // Names written this run. Ignoring case keeps a current app's file on a case-sensitive file system too.
+    private readonly HashSet<string> _composeFiles = new(StringComparer.OrdinalIgnoreCase);
 
     private CancellationToken Ct => context.CancellationToken;
 
@@ -62,16 +74,12 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
         var projectName = project.Name.ToLowerInvariant();
         RequireIdentifier(projectName, "project name");
 
-        foreach (var resource in context.Model.GetComputeResources())
+        foreach (var resource in project.Members(context.Model))
         {
-            var target = resource.GetComputeEnvironment();
-            if (target is null || ReferenceEquals(target, project))
-            {
-                Plan(resource);
-            }
+            Plan(resource);
         }
 
-        var outputDirectory = OutputDirectory();
+        var outputDirectory = project.ManifestDirectory(context);
         Directory.CreateDirectory(outputDirectory);
 
         var manifest = new BerthyManifest { Project = projectName, MinVersion = "1.0.0" };
@@ -96,7 +104,25 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
         }
 
         var path = Path.Combine(outputDirectory, ManifestFileName);
-        await File.WriteAllTextAsync(path, Header + Yaml.Write(ToYaml(manifest)), Ct).ConfigureAwait(false);
+        var manifestContent = Header + Yaml.Write(ToYaml(manifest));
+
+        GeneratedFiles.Preflight(outputDirectory, [.. _composeWrites.Select(write => write.Path), path]);
+        if (_composeWrites.Count > 0)
+        {
+            Directory.CreateDirectory(Path.Combine(outputDirectory, ComposeDirectory));
+        }
+
+        foreach (var (composePath, content) in _composeWrites)
+        {
+            await WriteAsync(composePath, content).ConfigureAwait(false);
+            _composeFiles.Add(Path.GetFileName(composePath));
+        }
+
+        await WriteAsync(path, manifestContent).ConfigureAwait(false);
+        project.PublishedManifest = manifest;
+
+        // After the writes, so a publish that stops part-way leaves only extra stale files, and the next one converges.
+        RemoveStaleComposeFiles(outputDirectory);
 
         foreach (var warning in _warnings)
         {
@@ -105,14 +131,6 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
 
         context.ReportingStep.Log(LogLevel.Information, $"Wrote {path} with {manifest.Apps.Count} apps.");
         context.Summary.Add("Berthy manifest", path);
-    }
-
-    private string OutputDirectory()
-    {
-        var output = context.Services.GetRequiredService<IPipelineOutputService>();
-        return context.Model.Resources.OfType<IComputeEnvironmentResource>().Count() > 1
-            ? output.GetOutputDirectory(project)
-            : output.GetOutputDirectory();
     }
 
     private void Plan(IResource resource)
@@ -154,7 +172,8 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
 
         if (isImage)
         {
-            app.Image = await ImageRepositoryAsync(resource).ConfigureAwait(false);
+            var image = await BerthyProjectModel.RemoteImageAsync(resource, context.ExecutionContext, Ct).ConfigureAwait(false);
+            app.Image = image.Repository;
             var role = new BerthyRole
             {
                 Port = PrimaryPort(planned),
@@ -167,12 +186,10 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
         }
         else
         {
-            app.File = $"compose/{planned.App}.yml";
+            app.File = $"{ComposeDirectory}/{planned.App}.yml";
             app.Stateful = volumes.Count > 0;
-            var composePath = Path.Combine(outputDirectory, "compose", $"{planned.App}.yml");
-            Directory.CreateDirectory(Path.GetDirectoryName(composePath)!);
             var compose = ComposeFile(planned, app.Env.Names, entrypoint, args, volumes);
-            await File.WriteAllTextAsync(composePath, Header + Yaml.Write(compose), Ct).ConfigureAwait(false);
+            _composeWrites.Add((Path.Combine(outputDirectory, ComposeDirectory, $"{planned.App}.yml"), Header + Yaml.Write(compose)));
         }
 
         foreach (var annotation in resource.Annotations.OfType<BerthyAppAnnotation>())
@@ -437,38 +454,6 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
 
     // ---- Images, ports, volumes, probes ------------------------------------------------------------------------
 
-    private async Task<string> ImageRepositoryAsync(IResource resource)
-    {
-        string? full;
-        try
-        {
-            IValueProvider reference = new ContainerImageReference(resource);
-            full = await reference.GetValueAsync(new ValueProviderContext { ExecutionContext = context.ExecutionContext }, Ct)
-                .ConfigureAwait(false);
-        }
-        catch (InvalidOperationException ex)
-        {
-            throw new DistributedApplicationException(
-                $"Berthy pulls the image of {resource.Name} from a registry, and the app model names none: add one with AddContainerRegistry.", ex);
-        }
-
-        if (string.IsNullOrEmpty(full) || !full.Contains('/', StringComparison.Ordinal))
-        {
-            throw new DistributedApplicationException(
-                $"Berthy pulls the image of {resource.Name} from a registry, and the app model names none: add one with AddContainerRegistry.");
-        }
-
-        // Berthy takes the repository only; the version is chosen at deploy time.
-        var at = full.IndexOf('@', StringComparison.Ordinal);
-        if (at >= 0)
-        {
-            full = full[..at];
-        }
-
-        var colon = full.LastIndexOf(':');
-        return colon > full.LastIndexOf('/') ? full[..colon] : full;
-    }
-
     private static int? PrimaryPort(Planned planned)
     {
         if (planned.Endpoints.TryGetValue("http", out var http))
@@ -613,6 +598,16 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
         return root.Add("apps", apps);
     }
 
+    // Berthy's own key order for a role's health check (internal/manifest/keys.go).
+    private static YMap HealthYaml(BerthyHealth health) => new YMap()
+        .Add("test", health.Test is null ? null : Yaml.Strings(health.Test))
+        .Add("uptime", health.Uptime)
+        .Add("interval", health.Interval)
+        .Add("timeout", health.Timeout)
+        .Add("start_period", health.StartPeriod)
+        .Add("start_interval", health.StartInterval)
+        .Add("retries", health.Retries);
+
     private static YMap AppYaml(BerthyApp app)
     {
         var map = new YMap()
@@ -632,7 +627,8 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
                     .Add("entrypoint", role.Entrypoint is null ? null : Yaml.Strings(role.Entrypoint))
                     .Add("command", role.Command is null ? null : Yaml.Strings(role.Command))
                     .Add("volumes", role.Volumes.Count == 0 ? null : Yaml.Strings(role.Volumes, flow: false))
-                    .Add("readiness", role.Readiness is null ? null : new YMap().Add("path", new YScalar(role.Readiness.Path, forceQuote: true)));
+                    .Add("readiness", role.Readiness is null ? null : new YMap().Add("path", new YScalar(role.Readiness.Path, forceQuote: true)))
+                    .Add("health", role.Health is null ? null : HealthYaml(role.Health));
                 roles.Add(name, r.IsEmpty ? new YMap() : r);
             }
 
@@ -673,6 +669,47 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
     }
 
     // ---- Helpers ----------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Removes the generated Compose files at the top level of <c>compose/</c> that no app wrote this run. A file
+    /// without the marker on line 1, a link, and anything not named exactly <c>*.yml</c> stay.
+    /// </summary>
+    private void RemoveStaleComposeFiles(string outputDirectory)
+    {
+        // A real folder, if it exists: Preflight refused a link or a file at this path.
+        var composeDirectory = new DirectoryInfo(Path.Combine(outputDirectory, ComposeDirectory));
+        if (!composeDirectory.Exists)
+        {
+            return;
+        }
+
+        // The extension is checked here, not with a "*.yml" search pattern: the .NET docs say a three-letter extension
+        // pattern also matches longer extensions on Windows, and Win32 matches 8.3 short names such as "XD5CC~1.YML".
+        foreach (var file in composeDirectory.EnumerateFiles())
+        {
+            if (!string.Equals(file.Extension, ".yml", StringComparison.Ordinal) ||
+                _composeFiles.Contains(file.Name) ||
+                !GeneratedFiles.IsGenerated(file.FullName))
+            {
+                continue;
+            }
+
+            try
+            {
+                file.Delete();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new DistributedApplicationException($"Could not remove {file.FullName}: {ex.Message}", ex);
+            }
+
+            context.ReportingStep.Log(LogLevel.Information,
+                $"Removed {ComposeDirectory}/{file.Name}: no app of the app model writes it any more.");
+        }
+    }
+
+    private Task WriteAsync(string path, string content) =>
+        GeneratedFiles.ReplaceAsync(context.Services.GetRequiredService<IOutputFileWriter>(), path, content, Ct);
 
     private void Warn(string message)
     {

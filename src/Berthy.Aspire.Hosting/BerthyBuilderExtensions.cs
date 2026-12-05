@@ -1,5 +1,6 @@
 using Aspire.Hosting.ApplicationModel;
 using Berthy.Aspire.Hosting;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Aspire.Hosting;
 
@@ -11,7 +12,7 @@ public static class BerthyBuilderExtensions
     /// Compose apps to the output directory.
     /// </summary>
     /// <param name="builder">The distributed application builder.</param>
-    /// <param name="name">The Berthy project name, which prefixes every Docker name Berthy creates.</param>
+    /// <param name="name">The Berthy project name, which prefixes service names and the default Compose project names. An app's <c>project_name</c> overrides its Compose project name. Use up to 63 lowercase letters, digits, underscores or hyphens, starting with a letter or digit.</param>
     public static IResourceBuilder<BerthyProjectResource> AddBerthyProject(
         this IDistributedApplicationBuilder builder,
         [ResourceName] string name)
@@ -20,6 +21,8 @@ public static class BerthyBuilderExtensions
         ArgumentException.ThrowIfNullOrEmpty(name);
 
         var resource = new BerthyProjectResource(name);
+        builder.Services.TryAddSingleton<IOutputFileWriter, FileOutputWriter>();
+        builder.Services.TryAddSingleton<IImageDigestReader, ContainerCliDigestReader>();
 
         // In run mode the project is not a resource, so the dashboard does not show it.
         return builder.ExecutionContext.IsRunMode
@@ -43,6 +46,25 @@ public static class BerthyBuilderExtensions
         ArgumentNullException.ThrowIfNull(builder);
         builder.Resource.RegistryCredentials[registryHost] =
             new BerthyRegistry { Username = username, PasswordSecret = passwordSecret };
+        return builder;
+    }
+
+    /// <summary>Lets <c>aspire deploy</c> run <c>berthy deploy</c> for this project in the given Berthy environment.</summary>
+    /// <param name="builder">The Berthy project.</param>
+    /// <param name="environment">The Berthy environment, such as <c>dev</c> or <c>prod</c>.</param>
+    /// <param name="berthyPath">The berthy CLI to run: a file name on PATH or a full path.</param>
+    public static IResourceBuilder<BerthyProjectResource> WithDeployment(
+        this IResourceBuilder<BerthyProjectResource> builder, string environment, string berthyPath = "berthy")
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        if (!BerthyNaming.IsEnvironmentName(environment))
+        {
+            throw new ArgumentException(
+                $"'{environment}' is not a Berthy environment name: lowercase letters, digits and '-', starting with a letter or digit, up to 63 characters.");
+        }
+        ArgumentException.ThrowIfNullOrEmpty(berthyPath);
+
+        builder.Resource.Deployment = new BerthyDeployTarget(environment, berthyPath);
         return builder;
     }
 

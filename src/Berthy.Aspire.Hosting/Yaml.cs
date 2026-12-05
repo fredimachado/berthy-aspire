@@ -61,27 +61,26 @@ internal static partial class Yaml
         var emitter = new Emitter(writer, EmitterSettings.Default.WithBestWidth(int.MaxValue).WithNewLine("\n"));
         emitter.Emit(new StreamStart());
         emitter.Emit(new DocumentStart(null, null, isImplicit: true));
-        Emit(emitter, root, isKey: false);
+        Emit(emitter, root);
         emitter.Emit(new DocumentEnd(isImplicit: true));
         emitter.Emit(new StreamEnd());
         return writer.ToString();
     }
 
-    private static void Emit(IEmitter emitter, YNode node, bool isKey)
+    private static void Emit(IEmitter emitter, YNode node)
     {
         switch (node)
         {
             case YScalar scalar:
-                var plain = scalar.Typed ||
-                    (!scalar.ForceQuote && PlainSafe().IsMatch(scalar.Value) && !Reserved.Contains(scalar.Value));
-                var style = plain || (isKey && KeySafe().IsMatch(scalar.Value)) ? ScalarStyle.Plain : ScalarStyle.DoubleQuoted;
+                var plain = scalar.Typed || (!scalar.ForceQuote && ReadsAsString(scalar.Value));
+                var style = plain ? ScalarStyle.Plain : ScalarStyle.DoubleQuoted;
                 emitter.Emit(new Scalar(AnchorName.Empty, TagName.Empty, scalar.Value, style, true, true));
                 break;
             case YSeq seq:
                 emitter.Emit(new SequenceStart(AnchorName.Empty, TagName.Empty, true, seq.Flow ? SequenceStyle.Flow : SequenceStyle.Block));
                 foreach (var item in seq.Items)
                 {
-                    Emit(emitter, item, isKey: false);
+                    Emit(emitter, item);
                 }
 
                 emitter.Emit(new SequenceEnd());
@@ -90,8 +89,8 @@ internal static partial class Yaml
                 emitter.Emit(new MappingStart(AnchorName.Empty, TagName.Empty, true, MappingStyle.Block));
                 foreach (var (key, value) in map.Entries)
                 {
-                    Emit(emitter, new YScalar(key), isKey: true);
-                    Emit(emitter, value, isKey: false);
+                    Emit(emitter, new YScalar(key));
+                    Emit(emitter, value);
                 }
 
                 emitter.Emit(new MappingEnd());
@@ -99,16 +98,20 @@ internal static partial class Yaml
         }
     }
 
+    /// <summary>
+    /// True when a plain scalar with this text reads back as this same string: starts with a letter, holds only
+    /// letters, digits, '_', '.', '/' and '-', and is not a word YAML reads as a boolean or null.
+    /// </summary>
+    internal static bool ReadsAsString(string value) =>
+        PlainSafe().IsMatch(value) && !Reserved.Contains(value);
+
     private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase)
     {
         "true", "false", "yes", "no", "on", "off", "y", "n", "null", "~",
     };
 
     // Plain only for values that start with a letter and hold no YAML indicator, so "8080", "1.0" and
-    // "2026-01-01" are quoted.
-    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_./-]*$")]
+    // "2026-01-01" are quoted. \z (not $) so a trailing newline does not count as the end.
+    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_./-]*\z")]
     private static partial Regex PlainSafe();
-
-    [GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9_./-]*$")]
-    private static partial Regex KeySafe();
 }

@@ -1,9 +1,10 @@
+using System.Text.RegularExpressions;
 using Aspire.Hosting.ApplicationModel;
 
 namespace Berthy.Aspire.Hosting;
 
 /// <summary>The one place that names apps, roles, hosts and secrets.</summary>
-internal static class BerthyNaming
+internal static partial class BerthyNaming
 {
     /// <summary>The port .NET container images listen on when the endpoint names none.</summary>
     public const int DefaultContainerPort = 8080;
@@ -35,4 +36,11 @@ internal static class BerthyNaming
 
     public static string SecretName(ParameterResource parameter) =>
         parameter.Name.ToUpperInvariant().Replace('-', '_');
+
+    /// <summary>Checks the environment name against Berthy's environment grammar.</summary>
+    public static bool IsEnvironmentName(string value) => EnvironmentName().IsMatch(value.AsSpan());
+
+    // Go's $ is absolute, so use \z to also reject a trailing newline in .NET.
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,62}\z")]
+    private static partial Regex EnvironmentName();
 }

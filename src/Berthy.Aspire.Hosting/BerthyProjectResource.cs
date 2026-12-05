@@ -13,6 +13,12 @@ namespace Berthy.Aspire.Hosting;
 /// </remarks>
 public sealed class BerthyProjectResource : Resource, IComputeEnvironmentResource
 {
+    internal const string DeployTag = "berthy-deploy";
+
+    /// <summary>
+    /// Creates a Berthy project with a publish step that writes its manifest and a deploy step that runs
+    /// <c>berthy deploy</c> on it.
+    /// </summary>
     /// <param name="name">The Berthy project name: lowercase letters, digits, '-' and '_'.</param>
     public BerthyProjectResource(string name) : base(name)
     {
@@ -26,7 +32,29 @@ public sealed class BerthyProjectResource : Resource, IComputeEnvironmentResourc
             };
             publish.DependsOn(WellKnownPipelineSteps.ProcessParameters);
             publish.RequiredBy(WellKnownPipelineSteps.Publish);
-            return publish;
+
+            var deploy = new PipelineStep
+            {
+                Name = $"berthy-deploy-{Name}",
+                Description = $"Runs berthy deploy for project {Name}.",
+                Action = ctx => new BerthyDeployer(this, ctx).DeployAsync(),
+                Tags = [DeployTag],
+            };
+            deploy.DependsOn(publish);
+            deploy.DependsOn(WellKnownPipelineSteps.DeployPrereq);
+            deploy.RequiredBy(WellKnownPipelineSteps.Deploy);
+            return new[] { publish, deploy };
+        }));
+
+        Annotations.Add(new PipelineConfigurationAnnotation(context =>
+        {
+            foreach (var resource in this.Members(context.Model).Where(BerthyNaming.IsImageApp))
+            {
+                // deploy-prereq may set the remote tag of built images (DistributedApplicationPipeline.cs:116-134). The push
+                // and the digest lookup must see the same reference, so builds wait for it, as Docker Compose's do.
+                context.GetSteps(resource, WellKnownPipelineTags.BuildCompute).DependsOn(WellKnownPipelineSteps.DeployPrereq);
+                context.GetSteps(this, DeployTag).DependsOn(context.GetSteps(resource, WellKnownPipelineTags.PushContainerImage));
+            }
         }));
     }
 
@@ -36,7 +64,14 @@ public sealed class BerthyProjectResource : Resource, IComputeEnvironmentResourc
     /// <summary>Callbacks that change the generated manifest before it is written.</summary>
     internal List<Action<BerthyManifest>> ManifestCallbacks { get; } = [];
 
-    /// <inheritdoc/>
+    // The manifest the publish step wrote in this pipeline run, after every callback. Written once by the publish step
+    // (one writer); read by the deploy step, which depends on publish, so it runs after the write.
+    internal BerthyManifest? PublishedManifest { get; set; }
+
+    internal BerthyDeployTarget? Deployment { get; set; }
+
+    /// <summary>Returns the host name Berthy gives the endpoint's resource on the environment network.</summary>
+    /// <param name="endpointReference">The endpoint whose resource supplies the host name.</param>
     public ReferenceExpression GetHostAddressExpression(EndpointReference endpointReference)
     {
         var host = BerthyNaming.HostName(endpointReference.Resource);
