@@ -7,7 +7,7 @@ namespace Berthy.Aspire.Hosting;
 /// <summary>The generated base manifest, <c>berthy.yml</c>.</summary>
 public sealed class BerthyManifest
 {
-    /// <summary>The manifest's <c>project</c> name, which prefixes service and Compose project names.</summary>
+    /// <summary>The manifest's <c>project</c> name, which prefixes service names and the default Compose project names. An app's <c>project_name</c> overrides its Compose project name.</summary>
     public required string Project { get; set; }
 
     /// <summary>The oldest Berthy release the manifest needs, such as <c>1.0.0</c>.</summary>

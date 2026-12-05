@@ -12,7 +12,7 @@ public static class BerthyBuilderExtensions
     /// Compose apps to the output directory.
     /// </summary>
     /// <param name="builder">The distributed application builder.</param>
-    /// <param name="name">The Berthy project name, which prefixes service and Compose project names. Use up to 63 lowercase letters, digits, underscores or hyphens, starting with a letter or digit.</param>
+    /// <param name="name">The Berthy project name, which prefixes service names and the default Compose project names. An app's <c>project_name</c> overrides its Compose project name. Use up to 63 lowercase letters, digits, underscores or hyphens, starting with a letter or digit.</param>
     public static IResourceBuilder<BerthyProjectResource> AddBerthyProject(
         this IDistributedApplicationBuilder builder,
         [ResourceName] string name)
