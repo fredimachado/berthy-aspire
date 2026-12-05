@@ -2,6 +2,8 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <IsPackable>false</IsPackable>
+    <!-- Golden fixture lookup uses the real source path. -->
+    <DeterministicSourcePaths>false</DeterministicSourcePaths>
     <NoWarn>$(NoWarn);ASPIRECOMPUTE003</NoWarn>
   </PropertyGroup>
 
