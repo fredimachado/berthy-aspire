@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using Aspire.Hosting;
 
@@ -56,10 +57,9 @@ internal static class BerthyProcess
 
         process.StandardInput.Close();
 
-        // The two streams are read concurrently; the sinks are called one at a time.
-        var sinkLock = new Lock();
-        var readStdout = PumpAsync(process.StandardOutput, stdout, sinkLock);
-        var readStderr = PumpAsync(process.StandardError, stderr, sinkLock);
+        var output = new Output();
+        var readStdout = output.PumpAsync(process.StandardOutput, stdout);
+        var readStderr = output.PumpAsync(process.StandardError, stderr);
         try
         {
             await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
@@ -82,16 +82,60 @@ internal static class BerthyProcess
         }
 
         await Task.WhenAll(readStdout, readStderr).ConfigureAwait(false);
+        if (output.SinkFailure is { } failure)
+        {
+            ExceptionDispatchInfo.Throw(failure);
+        }
+
         return process.ExitCode;
     }
 
-    private static async Task PumpAsync(StreamReader reader, Action<string> sink, Lock sinkLock)
+    /// <summary>
+    /// Hands the lines of both streams to their sinks, one at a time. A sink that throws stops the delivery, not the
+    /// reading: a child that fills a pipe nobody reads would block, and the run would never end. The runner rethrows
+    /// the first sink failure after the exit.
+    /// </summary>
+    private sealed class Output
     {
-        while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+        private readonly Lock _gate = new();
+        private Exception? _sinkFailure;
+
+        public Exception? SinkFailure
         {
-            lock (sinkLock)
+            get
             {
-                sink(line);
+                lock (_gate)
+                {
+                    return _sinkFailure;
+                }
+            }
+        }
+
+        public async Task PumpAsync(StreamReader reader, Action<string> sink)
+        {
+            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+            {
+                Deliver(sink, line);
+            }
+        }
+
+        private void Deliver(Action<string> sink, string line)
+        {
+            lock (_gate)
+            {
+                if (_sinkFailure is not null)
+                {
+                    return;
+                }
+
+                try
+                {
+                    sink(line);
+                }
+                catch (Exception exception)
+                {
+                    _sinkFailure = exception;
+                }
             }
         }
     }
