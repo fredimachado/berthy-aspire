@@ -598,6 +598,16 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
         return root.Add("apps", apps);
     }
 
+    // Berthy's own key order for a role's health check (internal/manifest/keys.go).
+    private static YMap HealthYaml(BerthyHealth health) => new YMap()
+        .Add("test", health.Test is null ? null : Yaml.Strings(health.Test))
+        .Add("uptime", health.Uptime)
+        .Add("interval", health.Interval)
+        .Add("timeout", health.Timeout)
+        .Add("start_period", health.StartPeriod)
+        .Add("start_interval", health.StartInterval)
+        .Add("retries", health.Retries);
+
     private static YMap AppYaml(BerthyApp app)
     {
         var map = new YMap()
@@ -617,7 +627,8 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
                     .Add("entrypoint", role.Entrypoint is null ? null : Yaml.Strings(role.Entrypoint))
                     .Add("command", role.Command is null ? null : Yaml.Strings(role.Command))
                     .Add("volumes", role.Volumes.Count == 0 ? null : Yaml.Strings(role.Volumes, flow: false))
-                    .Add("readiness", role.Readiness is null ? null : new YMap().Add("path", new YScalar(role.Readiness.Path, forceQuote: true)));
+                    .Add("readiness", role.Readiness is null ? null : new YMap().Add("path", new YScalar(role.Readiness.Path, forceQuote: true)))
+                    .Add("health", role.Health is null ? null : HealthYaml(role.Health));
                 roles.Add(name, r.IsEmpty ? new YMap() : r);
             }
 
