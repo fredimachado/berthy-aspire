@@ -13,6 +13,7 @@ namespace Berthy.Aspire.Hosting;
 /// </remarks>
 public sealed class BerthyProjectResource : Resource, IComputeEnvironmentResource
 {
+    /// <summary>Creates a Berthy project with a publish step that writes its manifest.</summary>
     /// <param name="name">The Berthy project name: lowercase letters, digits, '-' and '_'.</param>
     public BerthyProjectResource(string name) : base(name)
     {
@@ -36,7 +37,8 @@ public sealed class BerthyProjectResource : Resource, IComputeEnvironmentResourc
     /// <summary>Callbacks that change the generated manifest before it is written.</summary>
     internal List<Action<BerthyManifest>> ManifestCallbacks { get; } = [];
 
-    /// <inheritdoc/>
+    /// <summary>Returns the host name Berthy gives the endpoint's resource on the environment network.</summary>
+    /// <param name="endpointReference">The endpoint whose resource supplies the host name.</param>
     public ReferenceExpression GetHostAddressExpression(EndpointReference endpointReference)
     {
         var host = BerthyNaming.HostName(endpointReference.Resource);
