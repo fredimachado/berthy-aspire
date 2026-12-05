@@ -52,6 +52,9 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
     // Built in full before anything is written, so the preflight can refuse before the first write.
     private readonly List<(string Path, string Content)> _composeWrites = [];
 
+    // Names written this run. Ignoring case keeps a current app's file on a case-sensitive file system too.
+    private readonly HashSet<string> _composeFiles = new(StringComparer.OrdinalIgnoreCase);
+
     private CancellationToken Ct => context.CancellationToken;
 
     private sealed record Planned(
@@ -116,9 +119,13 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
         foreach (var (composePath, content) in _composeWrites)
         {
             await WriteAsync(composePath, content).ConfigureAwait(false);
+            _composeFiles.Add(Path.GetFileName(composePath));
         }
 
         await WriteAsync(path, manifestContent).ConfigureAwait(false);
+
+        // After the writes, so a publish that stops part-way leaves only extra stale files, and the next one converges.
+        RemoveStaleComposeFiles(outputDirectory);
 
         foreach (var warning in _warnings)
         {
@@ -693,6 +700,44 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
     }
 
     // ---- Helpers ----------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Removes the generated Compose files at the top level of <c>compose/</c> that no app wrote this run. A file
+    /// without the marker on line 1, a link, and anything not named exactly <c>*.yml</c> stay.
+    /// </summary>
+    private void RemoveStaleComposeFiles(string outputDirectory)
+    {
+        // A real folder, if it exists: Preflight refused a link or a file at this path.
+        var composeDirectory = new DirectoryInfo(Path.Combine(outputDirectory, ComposeDirectory));
+        if (!composeDirectory.Exists)
+        {
+            return;
+        }
+
+        // The extension is checked here, not with a "*.yml" search pattern: the .NET docs say a three-letter extension
+        // pattern also matches longer extensions on Windows, and Win32 matches 8.3 short names such as "XD5CC~1.YML".
+        foreach (var file in composeDirectory.EnumerateFiles())
+        {
+            if (!string.Equals(file.Extension, ".yml", StringComparison.Ordinal) ||
+                _composeFiles.Contains(file.Name) ||
+                !GeneratedFiles.IsGenerated(file.FullName))
+            {
+                continue;
+            }
+
+            try
+            {
+                file.Delete();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new DistributedApplicationException($"Could not remove {file.FullName}: {ex.Message}", ex);
+            }
+
+            context.ReportingStep.Log(LogLevel.Information,
+                $"Removed {ComposeDirectory}/{file.Name}: no app of the app model writes it any more.");
+        }
+    }
 
     private Task WriteAsync(string path, string content) =>
         GeneratedFiles.ReplaceAsync(context.Services.GetRequiredService<IOutputFileWriter>(), path, content, Ct);

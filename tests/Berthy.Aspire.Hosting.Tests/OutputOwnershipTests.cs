@@ -15,6 +15,90 @@ public sealed class OutputOwnershipTests : IDisposable
 
     public void Dispose() => _root.Delete(recursive: true);
 
+    // ---- Stale Compose files ----------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task A_compose_file_of_a_removed_app_is_removed()
+    {
+        await PublishAsync(CacheAndDb);
+        Assert.True(File.Exists(InCompose("cache.yml")));
+
+        await PublishAsync(DbOnly);
+
+        Assert.Equal(await ExpectedAsync(DbOnly), Snapshot(Output));
+        BerthyCli.AssertValid(Output);
+    }
+
+    [Fact]
+    public async Task A_hand_written_compose_file_is_kept()
+    {
+        await PublishAsync(CacheAndDb);
+        File.WriteAllText(InCompose("notes.yml"), "services: {}\n");
+        var before = Snapshot(Output)["compose/notes.yml"];
+
+        await PublishAsync(DbOnly);
+
+        Assert.Equal(before, Snapshot(Output)["compose/notes.yml"]);
+    }
+
+    [Fact]
+    public async Task A_file_with_the_marker_on_line_2_is_kept()
+    {
+        await PublishAsync(CacheAndDb);
+        File.WriteAllText(InCompose("old.yml"), "# Copied from an old publish.\n" + Marked("services: {}\n"));
+        var before = Snapshot(Output)["compose/old.yml"];
+
+        await PublishAsync(DbOnly);
+
+        Assert.Equal(before, Snapshot(Output)["compose/old.yml"]);
+    }
+
+    [Fact]
+    public async Task Files_outside_compose_yml_are_untouched()
+    {
+        await PublishAsync(CacheAndDb);
+        string[] outside = ["berthy.dev.yml", "notes.txt", "compose/sub/x.yml", "compose/x.yaml"];
+        foreach (var file in outside)
+        {
+            var path = Path.Combine(Output, file);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, Marked("services: {}\n"));
+        }
+        var before = Snapshot(Output).Where(entry => outside.Contains(entry.Key)).ToList();
+
+        await PublishAsync(DbOnly);
+
+        Assert.Equal(before, Snapshot(Output).Where(entry => outside.Contains(entry.Key)).ToList());
+    }
+
+    [Fact]
+    public async Task A_current_apps_file_in_another_case_is_kept()
+    {
+        Directory.CreateDirectory(Path.Combine(Output, BerthyPublisher.ComposeDirectory));
+        File.WriteAllText(InCompose("CACHE.yml"), Marked("services: {}\n"));
+
+        await PublishAsync(CacheAndDb);
+
+        // On a case-sensitive file system CACHE.yml and cache.yml are two files, and both stay.
+        Assert.True(File.Exists(InCompose("CACHE.yml")));
+        Assert.True(File.Exists(InCompose("cache.yml")));
+    }
+
+    [Fact]
+    public async Task A_link_named_like_a_stale_file_is_kept()
+    {
+        await PublishAsync(CacheAndDb);
+        var target = Path.Combine(_root.CreateSubdirectory("outside").FullName, "old.yml");
+        File.WriteAllText(target, Marked("services: {}\n"));
+        var link = InCompose("old.yml");
+        CreateLink(() => File.CreateSymbolicLink(link, target));
+
+        await PublishAsync(DbOnly);
+
+        Assert.Equal(target, new FileInfo(link).LinkTarget);
+        Assert.Equal(Marked("services: {}\n"), File.ReadAllText(target));
+    }
+
     // ---- Refusals -----------------------------------------------------------------------------------------------
 
     [Fact]
@@ -130,6 +214,7 @@ public sealed class OutputOwnershipTests : IDisposable
     {
         await PublishAsync(CacheAndDb);
         var first = Snapshot(Output);
+        Assert.Equal<string>(["berthy.yml", "compose/cache.yml", "compose/db.yml"], first.Keys);
 
         await PublishAsync(CacheAndDb);
 
