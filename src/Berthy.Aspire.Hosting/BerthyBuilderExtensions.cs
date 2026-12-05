@@ -22,6 +22,7 @@ public static class BerthyBuilderExtensions
 
         var resource = new BerthyProjectResource(name);
         builder.Services.TryAddSingleton<IOutputFileWriter, FileOutputWriter>();
+        builder.Services.TryAddSingleton<IImageDigestReader, ContainerCliDigestReader>();
 
         // In run mode the project is not a resource, so the dashboard does not show it.
         return builder.ExecutionContext.IsRunMode

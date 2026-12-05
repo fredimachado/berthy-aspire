@@ -220,6 +220,20 @@ public sealed class DeployStepTests : IDisposable
         Assert.True(File.Exists(Path.Combine(shop.Model.OutputDirectory, "berthy.yml")));
     }
 
+    // ---- The digest reader --------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task The_digest_reader_refuses_a_runtime_other_than_docker_or_podman()
+    {
+        var reader = new ContainerCliDigestReader(new FakeContainerRuntime("Nerdctl"));
+
+        var failure = await Assert.ThrowsAsync<DistributedApplicationException>(() => reader.ReadAsync(
+            new ContainerResource("api"), new ImageReference("registry.example.com/acme/api", "v1"),
+            TestContext.Current.CancellationToken));
+
+        Assert.Equal("Berthy reads the digest of a pushed image with docker or podman, and Aspire uses Nerdctl.", failure.Message);
+    }
+
     // ---- Fixture ------------------------------------------------------------------------------------------------
 
     private sealed record ShopModel(
