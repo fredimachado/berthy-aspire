@@ -6,7 +6,8 @@ var builder = DistributedApplication.CreateBuilder(args);
 #pragma warning disable ASPIRECOMPUTE003 // AddContainerRegistry is experimental in Aspire 17
 builder.AddContainerRegistry("registry", "ghcr.io", "acme");
 #pragma warning restore ASPIRECOMPUTE003
-builder.AddBerthyProject("sample");
+builder.AddBerthyProject("sample")
+    .WithDeployment("dev");
 
 var dbPassword = builder.AddParameter("db-password", new GenerateParameterDefault { MinLength = 32, Special = false }, secret: true);
 var db = builder.AddContainer("db", "postgres", "17-alpine")
