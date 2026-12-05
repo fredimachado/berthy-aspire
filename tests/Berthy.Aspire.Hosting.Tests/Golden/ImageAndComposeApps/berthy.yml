@@ -2,7 +2,7 @@
 # Settings that differ per environment (protected, replicas, hostnames, ingress, backups, alerts)
 # belong in berthy.<environment>.yml next to this file.
 project: shop
-min_version: "1.0.0"
+min_version: "1.0.1"
 secrets:
   SIGNING_KEY:
     generate:

@@ -4,7 +4,7 @@ namespace Berthy.Aspire.Hosting.Tests;
 
 internal static class BerthyCli
 {
-    public const string Release = "v1.0.0";
+    public const string Release = "v1.0.1";
 
     private static readonly Lazy<string> Version = new(() =>
     {
