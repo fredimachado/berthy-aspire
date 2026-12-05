@@ -35,15 +35,16 @@ aspire do publish-and-diff -o .berthy --non-interactive
 ```
 
 The check regenerates into the folder, then compares the result against the folder as it was before the run, so CI
-checks the committed copy. It needs the same parameters as publish. When anything differs it exits non-zero and lists
-the `Added:`, `Changed:` or `Removed:` paths, for example:
+checks the committed copy. It needs the same parameters as publish. When a file it compares differs it exits non-zero
+and lists the `Added:`, `Changed:` or `Removed:` paths, for example:
 
 ```text
 Pipeline output changed:
   Changed: berthy.yml
 ```
 
-In a Git work tree it compares Git's canonical hashes, so CRLF checkouts do not show false drift.
+In a Git work tree it compares the tracked files and the untracked files Git does not ignore, using Git's canonical
+hashes so CRLF checkouts do not show false drift. Every generated file must be committed, not ignored.
 
 ## How the app model maps
 
