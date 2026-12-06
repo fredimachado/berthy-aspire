@@ -174,12 +174,13 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
         {
             var image = await BerthyProjectModel.RemoteImageAsync(resource, context.ExecutionContext, Ct).ConfigureAwait(false);
             app.Image = image.Repository;
+            var port = PrimaryPort(planned);
             var role = new BerthyRole
             {
-                Port = PrimaryPort(planned),
+                Port = port,
                 Entrypoint = entrypoint,
                 Command = args.Count > 0 ? args : null,
-                Readiness = Readiness(planned),
+                Readiness = Readiness(planned, port),
             };
             role.Volumes.AddRange(volumes.Select(v => $"{v.Name}:{v.Target}{(v.ReadOnly ? ":ro" : "")}"));
             app.Roles[planned.Role] = role;
@@ -467,11 +468,57 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
         return first ?? planned.Endpoints.Values.Select(e => (int?)e.Port).FirstOrDefault();
     }
 
-    private static BerthyReadiness? Readiness(Planned planned)
+    // A readiness probe (WithHttpProbe) wins. Otherwise an HTTP health check (WithHttpHealthCheck) becomes readiness,
+    // so Berthy waits for the same check Aspire's WaitFor does.
+    private BerthyReadiness? Readiness(Planned planned, int? port)
     {
         var probe = planned.Resource.Annotations.OfType<EndpointProbeAnnotation>()
             .FirstOrDefault(p => p.Type == ProbeType.Readiness);
-        return probe is null ? null : new BerthyReadiness { Path = probe.Path };
+        if (probe is not null)
+        {
+            return new BerthyReadiness { Path = probe.Path };
+        }
+
+        foreach (var check in planned.Resource.Annotations.OfType<HealthCheckAnnotation>())
+        {
+            if (HttpHealthCheck(planned, check.Key) is not var (endpoint, path, status))
+            {
+                continue;
+            }
+
+            if (planned.Endpoints[endpoint].Port != port)
+            {
+                Warn($"{planned.App}: left out the health check on {path}: it targets the endpoint {endpoint}, and Berthy readiness requests the role's port {port}.");
+                continue;
+            }
+
+            return new BerthyReadiness { Path = path, Status = status == 200 ? null : status };
+        }
+
+        return null;
+    }
+
+    // Aspire keeps no public record of an HTTP health check's endpoint, path or status: only the key
+    // WithHttpHealthCheck gives it, "<resource>_<endpoint>_<path>_<status>_check". A key of another shape (a health
+    // check added with WithHealthCheck) matches no endpoint of the resource and is skipped.
+    private static (string Endpoint, string Path, int Status)? HttpHealthCheck(Planned planned, string key)
+    {
+        foreach (var endpoint in planned.Endpoints.Keys.OrderByDescending(e => e.Length))
+        {
+            var prefix = $"{planned.Resource.Name}_{endpoint}_";
+            if (!key.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var match = HttpHealthCheckRest().Match(key[prefix.Length..]);
+            if (match.Success)
+            {
+                return (endpoint, match.Groups["path"].Value, int.Parse(match.Groups["status"].Value, CultureInfo.InvariantCulture));
+            }
+        }
+
+        return null;
     }
 
     private sealed record VolumeMount(string Name, string Target, bool ReadOnly);
@@ -629,7 +676,9 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
                     .Add("entrypoint", role.Entrypoint is null ? null : Yaml.Strings(role.Entrypoint))
                     .Add("command", role.Command is null ? null : Yaml.Strings(role.Command))
                     .Add("volumes", role.Volumes.Count == 0 ? null : Yaml.Strings(role.Volumes, flow: false))
-                    .Add("readiness", role.Readiness is null ? null : new YMap().Add("path", new YScalar(role.Readiness.Path, forceQuote: true)))
+                    .Add("readiness", role.Readiness is null ? null : new YMap()
+                        .Add("path", new YScalar(role.Readiness.Path, forceQuote: true))
+                        .Add("status", role.Readiness.Status))
                     .Add("health", role.Health is null ? null : HealthYaml(role.Health));
                 roles.Add(name, r.IsEmpty ? new YMap() : r);
             }
@@ -741,6 +790,9 @@ internal sealed partial class BerthyPublisher(BerthyProjectResource project, Pip
     // Berthy 1.0.1's imageVarName, which also admits the hyphens in Aspire's service discovery names.
     [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_.-]*\z")]
     private static partial Regex ImageVarName();
+
+    [GeneratedRegex(@"^(?<path>/.*)_(?<status>[1-5][0-9]{2})_check\z", RegexOptions.Singleline)]
+    private static partial Regex HttpHealthCheckRest();
 
     [GeneratedRegex(@"^.+-[0-9a-f]{10}-(?<rest>.+)$")]
     private static partial Regex GeneratedVolumeName();

@@ -150,4 +150,7 @@ public sealed class BerthyReadiness
 {
     /// <summary>The HTTP path Berthy probes, written to <c>readiness.path</c>.</summary>
     public required string Path { get; set; }
+
+    /// <summary>The status that counts as ready, written to <c>readiness.status</c>. Berthy's default is 200.</summary>
+    public int? Status { get; set; }
 }

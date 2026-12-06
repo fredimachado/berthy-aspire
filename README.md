@@ -102,6 +102,7 @@ Aspire owns the topology (what runs, how it connects). The overlays own everythi
 | `WaitFor` | `depends_on` |
 | Named volume | role `volumes`, or a Compose volume; the AppHost-path hash Aspire puts in volume names is dropped so the name never changes |
 | `WithHttpProbe(ProbeType.Readiness, path)` | role `readiness.path` |
+| `WithHttpHealthCheck(path, statusCode)`, when no readiness probe is set | role `readiness.path`, and `readiness.status` when it is not 200; left out, with a warning, when it checks an endpoint other than the role's port |
 | Command-line args, container entrypoint | role `command` / `entrypoint`, or the Compose service's |
 
 `web` and `worker` are the default role names. `PublishAsBerthyApp(role: …)` sets the role name, which changes both

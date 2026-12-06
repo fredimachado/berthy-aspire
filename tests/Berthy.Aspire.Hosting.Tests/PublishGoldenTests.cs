@@ -169,4 +169,42 @@ public class PublishGoldenTests
         Golden.AssertMatches(nameof(Quoting), model.OutputDirectory);
         BerthyCli.AssertValid(model.OutputDirectory);
     }
+
+    [Fact]
+    public async Task HttpHealthCheckReadiness()
+    {
+        using var model = TestAppModel.Create();
+        model.Builder.AddContainerRegistry("registry", "registry.example.com", "acme");
+        model.Builder.AddBerthyProject("shop");
+        var stepLog = RecordingActivityReporter.Install(model.Builder.Services);
+
+        // The default form: GET /health on the role's port, status 200, which Berthy assumes.
+        model.Builder.AddDockerfile("api", model.NewContextDirectory("api"))
+            .WithHttpEndpoint(targetPort: 8080)
+            .WithHttpHealthCheck("/health");
+        // A status other than 200 is written; a path with an underscore still parses.
+        model.Builder.AddDockerfile("admin", model.NewContextDirectory("admin"))
+            .WithHttpEndpoint(targetPort: 8080)
+            .WithHttpHealthCheck("/health_check", statusCode: 204);
+        // Berthy requests the role's port, so a check on another endpoint is left out.
+        model.Builder.AddDockerfile("worker", model.NewContextDirectory("worker"))
+            .WithHttpEndpoint(targetPort: 8080)
+            .WithHttpEndpoint(targetPort: 9000, name: "mgmt")
+            .WithHttpHealthCheck("/live", endpointName: "mgmt");
+        // A readiness probe wins over a health check.
+        model.Builder.AddDockerfile("web", model.NewContextDirectory("web"))
+            .WithHttpEndpoint(targetPort: 8080)
+            .WithHttpHealthCheck("/healthz")
+            .WithHttpProbe(ProbeType.Readiness, "/ready");
+
+        await model.RunAsync();
+
+        var warnings = stepLog.Where(entry => entry.Level == LogLevel.Warning).Select(entry => entry.Message).ToArray();
+        Assert.Contains(
+            "worker: left out the health check on /live: it targets the endpoint mgmt, and Berthy readiness requests the role's port 8080.",
+            warnings);
+
+        Golden.AssertMatches(nameof(HttpHealthCheckReadiness), model.OutputDirectory);
+        BerthyCli.AssertValid(model.OutputDirectory);
+    }
 }
